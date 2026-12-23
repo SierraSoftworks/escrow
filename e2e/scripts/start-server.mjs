@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const port = process.env.ESCROW_E2E_PORT;
 const dir = process.env.ESCROW_E2E_DIR;
+const provider = process.env.ESCROW_E2E_IDP_PORT;
 const server = process.env.ESCROW_E2E_SERVER ?? path.join(root, "target/debug/escrow");
 
 if (!port || !dir || !path.basename(dir).startsWith("escrow-e2e-")) {
@@ -23,7 +24,11 @@ const config = path.join(dir, "config.toml");
 fs.writeFileSync(
   config,
   `[server]\nlisten = "127.0.0.1:${port}"\nbase_url = "http://localhost:${port}"\n` +
-    `[accounts]\nsign_ups = "${process.env.ESCROW_E2E_SIGN_UPS ?? "invite"}"\n`,
+    `[accounts]\nsign_ups = "${process.env.ESCROW_E2E_SIGN_UPS ?? "invite"}"\n` +
+    (provider
+      ? `[oidc]\nname = "Example"\nendpoint = "http://localhost:${provider}"\n` +
+        `client_id = "escrow"\nclient_secret = "secret"\n`
+      : ""),
 );
 
 const child = spawn(server, ["serve", "--config", config], { cwd: dir, stdio: "inherit" });

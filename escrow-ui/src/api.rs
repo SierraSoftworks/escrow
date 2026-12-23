@@ -3,9 +3,10 @@
 use std::cell::RefCell;
 
 use escrow_api::{
-    CSRF_HEADER, DETAILS_PART, Escrow, EscrowPage, Invite, Me, NewEscrow, NewInvite, ORIGINAL_PART,
-    Opening, Passkey, PasskeyChallenge, PasskeyResponse, Problem, ProblemCode, Release, ServerInfo,
-    StartRegistration,
+    CSRF_HEADER, DETAILS_PART, Escrow, EscrowPage, Identity, Invite, Me, NewEscrow, NewInvite,
+    ORIGINAL_PART, Opening, Passkey, PasskeyChallenge, PasskeyResponse, Problem, ProblemCode,
+    Release, ServerInfo, SingleSignOnRedirect, SingleSignOnResponse, StartRegistration,
+    StartSingleSignOn,
 };
 use escrow_proof::{Proof, Words};
 use gloo_net::http::{Method, RequestBuilder, Response};
@@ -62,6 +63,16 @@ pub async fn finish_sign_in(answer: &PasskeyResponse) -> Result<Me> {
     post("/auth/sign-in/finish", answer).await.map(remember)
 }
 
+pub async fn start_single_sign_on(start: &StartSingleSignOn) -> Result<SingleSignOnRedirect> {
+    post("/auth/single-sign-on/start", start).await
+}
+
+pub async fn finish_single_sign_on(answer: &SingleSignOnResponse) -> Result<Me> {
+    post("/auth/single-sign-on/finish", answer)
+        .await
+        .map(remember)
+}
+
 pub async fn sign_out() -> Result<()> {
     change(Method::POST, "/auth/sign-out", Body::None).await?;
     Ok(())
@@ -83,6 +94,19 @@ pub async fn finish_adding_passkey(answer: &PasskeyResponse) -> Result<()> {
 
 pub async fn remove_passkey(id: &str) -> Result<()> {
     change(Method::DELETE, &format!("/passkeys/{id}"), Body::None).await?;
+    Ok(())
+}
+
+pub async fn identities() -> Result<Vec<Identity>> {
+    get("/identities").await
+}
+
+pub async fn start_linking() -> Result<SingleSignOnRedirect> {
+    post("/identities/start", &()).await
+}
+
+pub async fn remove_identity(id: i64) -> Result<()> {
+    change(Method::DELETE, &format!("/identities/{id}"), Body::None).await?;
     Ok(())
 }
 

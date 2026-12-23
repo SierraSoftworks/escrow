@@ -23,6 +23,8 @@ const LARGEST_MAX_CONTENT: u64 = 256 * 1024 * 1024;
 pub struct Config {
     pub server: Server,
     pub accounts: Accounts,
+    /// Lets people sign in with an identity provider, as well as with a passkey.
+    pub oidc: Option<Oidc>,
     pub limits: Limits,
 }
 
@@ -47,6 +49,20 @@ pub struct Server {
 pub struct Accounts {
     /// Who may make an account, once there is a first one.
     pub sign_ups: SignUps,
+}
+
+/// An OpenID Connect provider.
+#[derive(Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Oidc {
+    /// What people call it. The buttons say "Sign in with {name}".
+    pub name: String,
+    /// Its issuer. Everything else about it is discovered from here.
+    pub endpoint: Url,
+    pub client_id: String,
+    pub client_secret: String,
+    /// Who may make an account with it. The same as `[accounts] sign_ups` if left out.
+    pub sign_ups: Option<SignUps>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -99,6 +115,23 @@ impl std::fmt::Debug for Server {
     }
 }
 
+impl std::fmt::Debug for Oidc {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Oidc")
+            .field("name", &self.name)
+            .field("endpoint", &self.endpoint.as_str())
+            .field("client_id", &self.client_id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Oidc {
+    /// Providers don't agree on whether it ends with a slash, so ours never does.
+    pub fn issuer(&self) -> &str {
+        self.endpoint.as_str().trim_end_matches('/')
+    }
+}
+
 impl Server {
     pub fn database(&self) -> PathBuf {
         self.data_dir.join("escrow.sqlite")
@@ -127,11 +160,22 @@ impl Server {
     }
 }
 
+/// Whether what is sent to an address is safe from everyone in between.
+pub fn is_private(url: &Url) -> bool {
+    url.scheme() == "https" || url.scheme() == "http" && url.domain().is_some_and(is_loopback)
+}
+
 pub fn is_loopback(host: &str) -> bool {
     host == "localhost" || host.ends_with(".localhost")
 }
 
 impl Config {
+    pub fn oidc_sign_ups(&self) -> SignUps {
+        self.oidc.as_ref().map_or(SignUps::Closed, |oidc| {
+            oidc.sign_ups.unwrap_or(self.accounts.sign_ups)
+        })
+    }
+
     pub fn load(path: &Path) -> Result<Self, Error> {
         let text = std::fs::read_to_string(path).wrap_user_err(
             format!("We could not read the config file '{}'.", path.display()),
@@ -181,7 +225,7 @@ impl Config {
                 &["Use the host name people will visit, or 'localhost' to try it out."],
             ));
         }
-        if !(self.server.is_https() || url.scheme() == "http" && self.server.is_loopback()) {
+        if !is_private(url) {
             return Err(user(
                 format!("[server] base_url is '{url}', but passkeys only work over https."),
                 &["Put the server behind a proxy that provides https, and use its address here."],
@@ -201,6 +245,29 @@ impl Config {
                     "Set it to 0 if nothing does. Then all visitors share one allowance, and any of them could stop the others signing in.",
                 ],
             ));
+        }
+        if let Some(oidc) = &self.oidc {
+            let url = &oidc.endpoint;
+            if !is_private(url) || url.query().is_some() || url.fragment().is_some() {
+                return Err(user(
+                    format!("[oidc] endpoint is '{url}', but it must be a plain https address."),
+                    &[
+                        "Use your identity provider's issuer, which is the address before /.well-known/openid-configuration.",
+                    ],
+                ));
+            }
+            for (setting, value) in [
+                ("name", &oidc.name),
+                ("client_id", &oidc.client_id),
+                ("client_secret", &oidc.client_secret),
+            ] {
+                if value.trim().is_empty() {
+                    return Err(user(
+                        format!("[oidc] {setting} is empty."),
+                        &["Fill it in, or remove the [oidc] section if you don't want it."],
+                    ));
+                }
+            }
         }
         if !(1..=LARGEST_MAX_CONTENT).contains(&self.limits.max_content) {
             return Err(user(
@@ -304,6 +371,8 @@ mod tests {
 
     use super::*;
 
+    const OIDC: &str = "[oidc]\nname = 'Us'\nendpoint = 'https://id.example.com'\nclient_id = 'escrow'\nclient_secret = 's'";
+
     fn parse(text: &str) -> Result<Config, Error> {
         Config::parse(text, |name| (name == "KEY").then(|| "se\"cret".to_string()))
     }
@@ -313,6 +382,34 @@ mod tests {
         let config = parse(include_str!("../../config.example.toml")).unwrap();
         assert_eq!(config, Config::default());
         assert_eq!(parse("").unwrap(), Config::default());
+    }
+
+    #[test]
+    fn the_example_of_single_sign_on_is_valid() {
+        let (_, example) = include_str!("../../config.example.toml")
+            .split_once("# [oidc]")
+            .unwrap();
+        let example: String = example
+            .lines()
+            .take_while(|line| !line.starts_with('['))
+            .filter_map(|line| line.strip_prefix("# "))
+            .filter(|line| line.contains(" = "))
+            .map(|line| line.replace("env.ESCROW_OIDC_CLIENT_SECRET", "env.KEY") + "\n")
+            .collect();
+        let config = parse(&format!("[oidc]\n{example}")).unwrap();
+        assert_eq!(config.oidc_sign_ups(), SignUps::Open);
+        assert_eq!(config.oidc.as_ref().unwrap().client_secret, "se\"cret");
+        assert!(!format!("{config:?}").contains("cret\""));
+    }
+
+    #[test]
+    fn single_sign_on_follows_the_usual_rule_unless_it_has_its_own() {
+        let config = parse(&format!("{OIDC}\n[accounts]\nsign_ups = 'closed'")).unwrap();
+        assert_eq!(config.oidc_sign_ups(), SignUps::Closed);
+        assert_eq!(config.oidc.unwrap().issuer(), "https://id.example.com");
+        let config = parse(&format!("{OIDC}\nsign_ups = 'open'")).unwrap();
+        assert_eq!(config.oidc_sign_ups(), SignUps::Open);
+        assert_eq!(config.accounts.sign_ups, SignUps::Invite);
     }
 
     #[rstest]
@@ -328,6 +425,9 @@ mod tests {
     #[case::not_env("[server]\nsecret_key = '${{ KEY }}'")]
     #[case::too_big("[limits]\nmax_content = '257MiB'")]
     #[case::nothing("[limits]\nmax_content = 0")]
+    #[case::incomplete("[oidc]\nname = 'Us'")]
+    #[case::exposed(&OIDC.replace("https", "http"))]
+    #[case::nameless(&OIDC.replace("'Us'", "' '"))]
     #[case::unit("[limits]\nmax_content = '32MB'")]
     #[case::overflow("[limits]\nmax_content = '99999999999999999MiB'")]
     fn mistakes_stop_the_server(#[case] text: &str) {
@@ -348,6 +448,7 @@ mod tests {
     #[case::repeated("[server]\nsecret_key = \"hunter2\"\nsecret_key = \"hunter2\"")]
     #[case::not_a_list("[server]\nprevious_secret_keys = \"hunter2\"")]
     #[case::bad_expression("[server]\nsecret_key = \"hunter2${{ KEY }}\"")]
+    #[case::incomplete("[oidc]\nclient_secret = \"hunter2\"")]
     #[case::wrong_section("server = \"hunter2\"")]
     fn mistakes_are_explained_without_repeating_a_key(#[case] text: &str) {
         let error = parse(text).unwrap_err();

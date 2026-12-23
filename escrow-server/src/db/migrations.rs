@@ -128,6 +128,37 @@ mod tests {
         assert_eq!(stored, 75);
     }
 
+    /// Nobody should have to sign in again because the server was upgraded.
+    #[tokio::test]
+    async fn existing_sessions_carry_on() {
+        let connection = Connection::open_in_memory().await.unwrap();
+        let kept: i64 = connection
+            .call(|c| {
+                c.pragma_update(None, "foreign_keys", "ON")?;
+                let all = all();
+                for (_, _, sql) in &all[..3] {
+                    c.execute_batch(sql)?;
+                }
+                c.execute_batch(
+                    "INSERT INTO users (id, handle, admin, created_at) VALUES (1, zeroblob(16), 1, 'now');
+                     INSERT INTO passkeys (id, user_id, credential_id, public_key, sign_count,
+                       backup_eligible, backup_state, created_at)
+                       VALUES (7, 1, zeroblob(1), zeroblob(1), 0, 0, 0, 'now');
+                     INSERT INTO sessions VALUES (zeroblob(32), 1, 7, 'now', 'later');",
+                )?;
+                c.execute_batch(all[3].2)?;
+                c.query_row(
+                    "SELECT COUNT(*) FROM sessions
+                     WHERE passkey_id = 7 AND identity_id IS NULL AND expires_at = 'later'",
+                    [],
+                    |row| row.get(0),
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(kept, 1);
+    }
+
     #[tokio::test]
     async fn every_table_is_strict() {
         let connection = Connection::open_in_memory().await.unwrap();

@@ -34,7 +34,7 @@ use crate::config::Server;
 use crate::crypto;
 use crate::db::Database;
 use crate::db::accounts::{
-    Added, Grant, Handle, Joined, NewPasskey, NewSession, PasskeyRow, User, UserId,
+    Added, Grant, Handle, Joined, NewMethod, NewPasskey, NewSession, PasskeyRow, User, UserId,
 };
 use crate::web::error::Failure;
 
@@ -132,13 +132,11 @@ impl Passkeys {
             return Err(expired());
         };
         let passkey = self.registered(state, response)?;
-        match db.create_user(grant, handle, passkey, session).await? {
+        let method = NewMethod::Passkey(passkey);
+        match db.create_user(grant, handle, method, session).await? {
             Joined::Yes => Ok(grant),
             Joined::AlreadyRegistered => Err(in_use()),
-            Joined::TooLate => Err(match grant {
-                Grant::Invite(_) => bad_invite(),
-                Grant::First | Grant::Open => sign_ups_closed(),
-            }),
+            Joined::TooLate => Err(too_late(grant)),
         }
     }
 
@@ -340,6 +338,14 @@ fn in_use() -> Failure {
     Failure::bad_request(
         "That passkey is already in use. Choose a different device or password manager.",
     )
+}
+
+/// Why an account can't be made after all.
+pub fn too_late(grant: Grant) -> Failure {
+    match grant {
+        Grant::Invite(_) => bad_invite(),
+        Grant::First | Grant::Open => sign_ups_closed(),
+    }
 }
 
 pub fn bad_invite() -> Failure {

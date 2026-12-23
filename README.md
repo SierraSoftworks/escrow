@@ -88,6 +88,13 @@ After that, `sign_ups` in the `[accounts]` section decides who else can have an 
 - `open` lets in anyone who can reach the server. Look at the storage limits in `[limits]` first.
 - `closed` lets in nobody.
 
+To let people use single sign-on as well as passkeys, register Escrow with an OpenID Connect provider,
+using `<base_url>/sign-in/return` as the redirect address, and fill in the `[oidc]` section. It can
+have its own `sign_ups`, for example to let in everyone at your organisation. Anyone can link it to an
+account they already have, or add a passkey to an account they made with it, under **Ways to sign in**
+in the account menu. If you remove or change the provider, only those who have a passkey can still get
+in, so ask everyone to add one first.
+
 To run it as a container, put `config.toml` in `/config` and keep `/data` on a volume. The
 configuration needs `listen = "0.0.0.0:8080"` and `data_dir = "/data"`. Only run one copy at a time on
 the same data.

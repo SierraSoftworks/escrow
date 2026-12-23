@@ -31,7 +31,9 @@ async fn list(app: web::Data<App>, account: Account) -> Result<web::Json<Vec<Inv
 
 async fn create(app: web::Data<App>, account: Account) -> Result<HttpResponse, Failure> {
     admin_only(&account)?;
-    if app.config.accounts.sign_ups == SignUps::Closed {
+    if app.config.accounts.sign_ups == SignUps::Closed
+        && app.config.oidc_sign_ups() == SignUps::Closed
+    {
         return Err(Failure::conflict(
             ProblemCode::WrongState,
             "Sign-ups are closed on this server, so an invite wouldn't work.",

@@ -289,7 +289,7 @@ test("someone who is invited can make an account, once", async ({ browser }) => 
   expect(new URL(guest.url()).hash).toBe("");
 
   await guest.getByRole("button", { name: /Your account/ }).click();
-  await expect(guest.getByRole("menuitem", { name: "Passkeys" })).toBeVisible();
+  await expect(guest.getByRole("menuitem", { name: "Ways to sign in" })).toBeVisible();
   await expect(guest.getByRole("menuitem", { name: "Invite people" })).toHaveCount(0);
   await guest.goto("/invites");
   await expect(guest.getByText("Make an invite")).toHaveCount(0);

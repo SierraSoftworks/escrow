@@ -82,6 +82,25 @@ fn cookie(server: &Server, value: String, max_age: CookieDuration) -> Cookie<'st
         .finish()
 }
 
+/// A short-lived cookie that ties an answer from the identity provider to the browser that asked.
+pub fn sso_cookie(server: &Server, value: String) -> Cookie<'static> {
+    Cookie::build(sso_cookie_name(server), value)
+        .path("/")
+        .http_only(true)
+        .secure(server.is_https())
+        .same_site(SameSite::Strict)
+        .max_age(super::oidc::PATIENCE.try_into().unwrap_or_default())
+        .finish()
+}
+
+pub fn sso_cookie_name(server: &Server) -> &'static str {
+    if server.is_https() {
+        "__Host-escrow_sso"
+    } else {
+        "escrow_sso"
+    }
+}
+
 /// The `__Host-` prefix stops other sites on the same domain from setting it. It needs https.
 fn cookie_name(server: &Server) -> &'static str {
     if server.is_https() {

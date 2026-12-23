@@ -28,9 +28,40 @@ pub const MAX_NAME_CHARS: usize = 255;
 pub struct ServerInfo {
     /// Nobody has an account yet, so the setup token is needed to make the first one.
     pub setup_required: bool,
+    /// Who may make an account with a passkey.
     pub sign_ups: SignUps,
+    /// Another way to sign in, if the operator has set one up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub single_sign_on: Option<SingleSignOn>,
     /// The largest original this server will keep, in bytes.
     pub max_content: u64,
+}
+
+impl ServerInfo {
+    /// Who may make an account with single sign-on.
+    pub fn single_sign_on_sign_ups(&self) -> SignUps {
+        self.single_sign_on
+            .as_ref()
+            .map_or(SignUps::Closed, |sso| sso.sign_ups)
+    }
+
+    /// Whether an invite would let anybody make an account, by any means.
+    pub fn accepts_invites(&self) -> bool {
+        self.sign_ups != SignUps::Closed || self.single_sign_on_sign_ups() != SignUps::Closed
+    }
+
+    /// Whether strangers can make an account, by any means.
+    pub fn is_open(&self) -> bool {
+        self.sign_ups == SignUps::Open || self.single_sign_on_sign_ups() == SignUps::Open
+    }
+}
+
+/// An identity provider that people can sign in with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SingleSignOn {
+    /// What people call it, such as `Google`.
+    pub name: String,
+    pub sign_ups: SignUps,
 }
 
 /// Who may make an account, once there is a first one.
@@ -209,6 +240,29 @@ pub struct PasskeyResponse {
     pub credential: serde_json::Value,
 }
 
+/// Asks to go to the identity provider.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartSingleSignOn {
+    /// Makes an account if they don't have one. Without this, they are only signed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub create: Option<StartRegistration>,
+}
+
+/// Where to send the browser next.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SingleSignOnRedirect {
+    pub url: String,
+}
+
+/// What the identity provider put in the address when it sent the browser back.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SingleSignOnResponse {
+    pub state: String,
+    pub code: String,
+}
+
 /// A link that lets one person make an account. It doesn't say who used it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Invite {
@@ -236,6 +290,18 @@ pub struct Passkey {
     /// Whether a password manager or cloud account keeps a copy, so that losing the device
     /// doesn't lose the passkey.
     pub synced: bool,
+}
+
+/// The caller's account at an identity provider. It doesn't say which account, because the server
+/// doesn't keep that.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Identity {
+    pub id: i64,
+    pub created_at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<Timestamp>,
+    /// Whether it can still be used. It can't if the server has moved to a different provider.
+    pub usable: bool,
 }
 
 /// The body of every unsuccessful response.

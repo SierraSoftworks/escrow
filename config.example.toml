@@ -34,6 +34,21 @@ previous_secret_keys = []
 #   "closed"  nobody
 sign_ups = "invite"
 
+# Lets people sign in with an OpenID Connect provider, as well as with a passkey. Register Escrow with
+# it, and give it this redirect address: <base_url>/sign-in/return
+# [oidc]
+# What people call it. The buttons say "Sign in with …".
+# name = "Example"
+
+# Its issuer, which is the address before /.well-known/openid-configuration.
+# endpoint = "https://id.example.com"
+# client_id = "escrow"
+# client_secret = "${{ env.ESCROW_OIDC_CLIENT_SECRET }}"
+
+# Who can make an account with it. If you leave this out, it is the same as in [accounts]. Only use
+# "open" if everyone the provider knows should be let in: for a public one, that is the whole world.
+# sign_ups = "open"
+
 [limits]
 # The largest original the server will keep, up to 256MiB. People can seal larger files by keeping
 # the original themselves.

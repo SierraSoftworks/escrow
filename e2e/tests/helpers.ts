@@ -45,6 +45,12 @@ export async function visitor(browser: Browser): Promise<Page> {
   return context.newPage();
 }
 
+export async function signOut(page: Page): Promise<void> {
+  await page.getByRole("button", { name: /Your account/ }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: /Your account/ })).toHaveCount(0);
+}
+
 export async function read(download: Download): Promise<Buffer> {
   return fs.readFile(await download.path());
 }

@@ -1,4 +1,4 @@
-use escrow_api::{Invite, ProblemCode, SignUps};
+use escrow_api::{Invite, ProblemCode};
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yewi::prelude::*;
@@ -12,8 +12,7 @@ use crate::pages::join::invite_link;
 #[component]
 pub fn Invites() -> Html {
     let session = use_session();
-    let allowed =
-        session.me.as_ref().is_some_and(|me| me.admin) && session.info.sign_ups != SignUps::Closed;
+    let allowed = session.me.as_ref().is_some_and(|me| me.admin) && session.info.accepts_invites();
     if allowed {
         html! { <InviteList /> }
     } else {

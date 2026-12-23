@@ -33,6 +33,8 @@ hex = { workspace = true }
 human-errors = { workspace = true }
 include_dir = { workspace = true }
 jiff = { workspace = true }
+jsonwebtoken = { workspace = true }
+reqwest = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
