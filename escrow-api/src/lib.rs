@@ -203,7 +203,8 @@ pub struct Original {
     pub size: u64,
 }
 
-/// `GET /api/v1/escrows`: the caller's own, newest first.
+/// `GET /api/v1/escrows`: the caller's own, newest first. Add `sealed=true` for only those that are
+/// still sealed, or `sealed=false` for the rest, with the ones that changed last first.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EscrowPage {
     pub escrows: Vec<Escrow>,

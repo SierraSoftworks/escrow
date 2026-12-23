@@ -71,6 +71,14 @@ pub enum Registered {
     OverLimit(Reached),
 }
 
+/// Which of an account's escrows to list.
+#[derive(Debug, Clone, Copy)]
+pub enum Wanted {
+    Sealed,
+    /// Released, or ended in some way.
+    Finished,
+}
+
 /// How a sealed or released escrow ends.
 #[derive(Debug, Clone, Copy)]
 pub enum Ending {
@@ -242,19 +250,28 @@ impl Database {
             .await
     }
 
-    /// An account's own escrows, newest first, starting after `before`.
+    /// An account's own escrows, starting after `before`.
+    ///
+    /// The newest come first, or the ones that changed last if only those that are still sealed, or
+    /// only those that aren't, are `wanted`.
     pub async fn escrows_of(
         &self,
         user: UserId,
+        wanted: Option<Wanted>,
         before: Option<Proof>,
         limit: usize,
     ) -> Result<Vec<StoredEscrow>, Error> {
+        let (only, at) = match wanted {
+            None => ("TRUE", "created_at"),
+            Some(Wanted::Sealed) => ("state = 'sealed'", "created_at"),
+            Some(Wanted::Finished) => ("state <> 'sealed'", "COALESCE(ended_at, released_at)"),
+        };
         self.read(move |c| {
             let sql = format!(
                 "SELECT {COLUMNS} FROM escrows
-                 WHERE user_id = ?1 AND (?2 IS NULL OR (created_at, proof) <
-                   (SELECT created_at, proof FROM escrows WHERE proof = ?2 AND user_id = ?1))
-                 ORDER BY created_at DESC, proof DESC LIMIT ?3"
+                 WHERE user_id = ?1 AND {only} AND (?2 IS NULL OR ({at}, proof) <
+                   (SELECT {at}, proof FROM escrows WHERE proof = ?2 AND user_id = ?1))
+                 ORDER BY {at} DESC, proof DESC LIMIT ?3"
             );
             c.prepare(&sql)?
                 .query_map(

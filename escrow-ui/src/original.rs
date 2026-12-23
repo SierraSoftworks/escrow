@@ -10,6 +10,7 @@ use yewi::prelude::*;
 
 use crate::api::problem;
 use crate::browser::{blob, describe_size};
+use crate::components::{FileButton, field_error};
 
 /// How much of a file to read at once, so that a large one doesn't have to fit in memory.
 const CHUNK: f64 = 4.0 * 1024.0 * 1024.0;
@@ -167,10 +168,21 @@ pub struct OriginalInputProps {
     pub draft: Draft,
     pub on_change: Callback<Draft>,
     pub text_label: AttrValue,
+    #[prop_or(AttrValue::Static("Your file"))]
+    pub file_label: AttrValue,
     #[prop_or_default]
     pub hint: AttrValue,
     #[prop_or(AttrValue::Static("Photos, documents, anything."))]
     pub file_hint: AttrValue,
+    /// What is wrong with it.
+    #[prop_or_default]
+    pub error: AttrValue,
+    /// What the two choices are called.
+    #[prop_or(["Text", "File"])]
+    pub kinds: [&'static str; 2],
+    /// Something to put beside the choice, which then goes below the field.
+    #[prop_or_default]
+    pub aside: Html,
 }
 
 /// Takes an original, as typed text or as a file.
@@ -207,23 +219,43 @@ pub fn OriginalInput(props: &OriginalInputProps) -> Html {
     };
 
     let is_file = props.draft.kind == OriginalKind::File;
+    let error = field_error(&props.error);
+    let [text, file] = props.kinds;
+    let kind = html! {
+        <SegmentedControl label="Text or a file" value={if is_file { "file" } else { "text" }} on_change={on_kind}>
+            <Segment value="text" icon={icons::TYPE}>{ text }</Segment>
+            <Segment value="file" icon={icons::FILE}>{ file }</Segment>
+        </SegmentedControl>
+    };
+    let input = match (&props.draft.file, is_file) {
+        (_, false) => html! {
+            <Field label={props.text_label.clone()} hint={props.hint.clone()} {error}>
+                <TextArea rows={4} value={props.draft.text.clone()} on_input={on_text} />
+            </Field>
+        },
+        (None, true) => html! {
+            <Field label={props.file_label.clone()} hint={props.hint.clone()} {error}>
+                <FileDrop label="Drop a file here, or choose one" {on_files} hint={props.file_hint.clone()} />
+            </Field>
+        },
+        (Some(file), true) => html! {
+            <Field label={props.file_label.clone()} hint={props.hint.clone()} {error} group=true>
+                <div class="chosen">
+                    <span class="mark"><Icon icon={icons::FILE} /></span>
+                    <div class="row__text"><b class="title">{ file.name.clone() }</b><span class="dim">{ describe_size(file.size) }</span></div>
+                    <FileButton variant={ButtonVariant::Subtle} {on_files}>{ "Change" }</FileButton>
+                </div>
+            </Field>
+        },
+    };
     html! {
         <Stack>
-            <SegmentedControl label="Text or a file" value={if is_file { "file" } else { "text" }} on_change={on_kind} size={Size::Small}>
-                <Segment value="text" icon={icons::TYPE}>{ "Text" }</Segment>
-                <Segment value="file" icon={icons::FILE}>{ "File" }</Segment>
-            </SegmentedControl>
-            if is_file {
-                <Field label="File" hide_label=true hint={props.hint.clone()}>
-                    <FileDrop label={match &props.draft.file {
-                        Some(file) => html! { { format!("{} ({})", file.name, describe_size(file.size)) } },
-                        None => html! { { "Drop a file here, or choose one" } },
-                    }} {on_files} hint={if props.draft.file.is_some() { AttrValue::Static("Drop or choose another to replace it.") } else { props.file_hint.clone() }} />
-                </Field>
+            if props.aside == Html::default() {
+                { kind }
+                { input }
             } else {
-                <Field label={props.text_label.clone()} hint={props.hint.clone()}>
-                    <TextArea rows={5} value={props.draft.text.clone()} on_input={on_text} />
-                </Field>
+                { input }
+                <div class="between">{ kind }{ props.aside.clone() }</div>
             }
         </Stack>
     }

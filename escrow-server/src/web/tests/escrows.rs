@@ -457,6 +457,57 @@ async fn an_authors_list_is_complete_and_newest_first() {
 }
 
 #[actix_web::test]
+async fn an_authors_list_can_be_split_into_sealed_and_finished() {
+    let site = Site::new().await;
+    let author = site.member().await;
+    let mut proofs = Vec::new();
+    for n in 0..115u8 {
+        let (_, proof) = sealed(&[n]);
+        author
+            .post("/escrows", &details(&proof, "none", None, None))
+            .await
+            .ok();
+        proofs.push(proof);
+    }
+    // Finished in a different order from the one they were sealed in.
+    let finished: Vec<Proof> = proofs[..60].iter().rev().copied().collect();
+    for proof in &finished {
+        author
+            .post(&format!("/escrows/{proof}/withdraw"), &json!({}))
+            .await
+            .ok();
+    }
+
+    for (sealed, expected) in [
+        (true, proofs[60..].iter().rev().copied().collect()),
+        (false, finished.into_iter().rev().collect::<Vec<_>>()),
+    ] {
+        let mut seen = Vec::new();
+        let mut path = format!("/escrows?sealed={sealed}");
+        loop {
+            let page: EscrowPage = author.get(&path).await.json();
+            seen.extend(page.escrows);
+            match page.next {
+                Some(next) => path = format!("/escrows?sealed={sealed}&before={next}"),
+                None => break,
+            }
+        }
+        assert!(
+            seen.iter()
+                .all(|escrow| (escrow.state == State::Sealed) == sealed)
+        );
+        let at = |escrow: &Escrow| escrow.ended_at.unwrap_or(escrow.created_at);
+        assert!(seen.is_sorted_by(|a, b| at(a) >= at(b)));
+        let seen: Vec<Proof> = seen.into_iter().map(|escrow| escrow.proof).collect();
+        assert_eq!(seen.len(), expected.len());
+        assert_eq!(
+            seen.into_iter().collect::<HashSet<_>>(),
+            expected.into_iter().collect()
+        );
+    }
+}
+
+#[actix_web::test]
 async fn a_download_breaks_off_if_the_original_is_withdrawn_or_altered() {
     let site = Site::new().await;
     let author = site.member().await;

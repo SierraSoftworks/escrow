@@ -25,7 +25,9 @@ use crate::auth::session::{Account, Visitor};
 use crate::crypto::content::{ContentKey, ContentOpener, segments_for};
 use crate::crypto::{KeyId, Sealed, SecretContext, SecretStore};
 use crate::db::accounts::{User, UserId};
-use crate::db::escrows::{Ending, NewSecrets, NewStoredEscrow, Reached, Registered, StoredEscrow};
+use crate::db::escrows::{
+    Ending, NewSecrets, NewStoredEscrow, Reached, Registered, StoredEscrow, Wanted,
+};
 
 const PAGE: usize = 50;
 
@@ -45,6 +47,8 @@ pub fn routes(config: &mut web::ServiceConfig) {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PageQuery {
+    /// True for those that are still sealed, and false for the rest.
+    sealed: Option<bool>,
     before: Option<Proof>,
 }
 
@@ -53,9 +57,16 @@ async fn mine(
     account: Account,
     query: web::Query<PageQuery>,
 ) -> Result<web::Json<EscrowPage>, Failure> {
+    let wanted = query.sealed.map(|sealed| {
+        if sealed {
+            Wanted::Sealed
+        } else {
+            Wanted::Finished
+        }
+    });
     let mut rows = app
         .db
-        .escrows_of(account.user.id, query.before, PAGE + 1)
+        .escrows_of(account.user.id, wanted, query.before, PAGE + 1)
         .await?;
     let more = rows.len() > PAGE;
     rows.truncate(PAGE);

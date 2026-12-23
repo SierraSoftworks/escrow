@@ -68,7 +68,7 @@ Everything is under `/api/v1`, and the types are in the `escrow-api` crate. Erro
 | `GET /words/{six-words}` | Anyone | The same, found by its words |
 | `GET /escrows/{proof}/content` | Author, or anyone once released | Downloads the original |
 | `GET /escrows/{proof}/opening` | Author | Shows the salt and details of what the server holds |
-| `GET /escrows?before={proof}` | Signed in | Lists your own seals, newest first |
+| `GET /escrows?sealed={true or false}&before={proof}` | Signed in | Lists your own seals, newest first. `sealed` picks those still sealed, or the rest by when they last changed |
 | `POST /escrows` | Signed in | Seals something |
 | `POST /escrows/{proof}/release` | Author | Opens it to everyone |
 | `POST /escrows/{proof}/withdraw` | Author | Destroys a sealed one's contents |

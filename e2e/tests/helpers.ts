@@ -46,9 +46,9 @@ export async function visitor(browser: Browser): Promise<Page> {
 }
 
 export async function signOut(page: Page): Promise<void> {
-  await page.getByRole("button", { name: /Your account/ }).click();
+  await page.getByRole("button", { name: "Account menu" }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
-  await expect(page.getByRole("button", { name: /Your account/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Account menu" })).toHaveCount(0);
 }
 
 export async function read(download: Download): Promise<Buffer> {
@@ -66,27 +66,37 @@ export async function seal(
     guessable,
   }: { title: string; text?: string; file?: string; mine?: boolean; guessable?: boolean },
 ): Promise<string> {
-  await page.getByRole("link", { name: "New", exact: true }).click();
+  await page.getByRole("link", { name: "New seal" }).click();
   if (file) {
-    await page.getByRole("radio", { name: "File", exact: true }).check({ force: true });
+    await page.getByRole("radio", { name: "Choose a file" }).check({ force: true });
     await page.locator("input[type=file]").setInputFiles(file);
   } else {
     await page.getByLabel("Your text").fill(text ?? "");
   }
   await page.getByLabel("Title").fill(title);
-  const prevent = page.getByRole("switch", { name: /Prevent guessing/ });
-  await expect(prevent).toBeChecked();
-  if (guessable) await prevent.uncheck({ force: true });
-  if (mine) await page.getByRole("radio", { name: "I'll keep it myself" }).check({ force: true });
-  await expect(page.locator(".words")).not.toHaveClass(/words--empty/);
+  if (guessable) await allowGuessing(page);
+  if (mine) {
+    await page.getByRole("button", { name: /^Escrow keeps the original/ }).click();
+    await page.getByRole("radio", { name: "I'll keep it myself" }).check({ force: true });
+  }
+  await expect(page.locator(".words")).toBeVisible();
   await page.getByRole("button", { name: "Seal it" }).click();
   await expect(page.getByRole("heading", { name: "It's sealed" })).toBeVisible();
   return (await page.locator(".message b").innerText()).trim();
 }
 
+export async function allowGuessing(page: Page): Promise<void> {
+  await page.getByRole("button", { name: /^Guessing is prevented/ }).click();
+  const prevent = page.getByRole("switch", { name: /Prevent guessing/ });
+  await expect(prevent).toBeChecked();
+  await prevent.uncheck({ force: true });
+}
+
 export async function openSeal(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Open the seal…" }).click();
   const dialog = page.getByRole("alertdialog", { name: "Open the seal?" });
-  await expect(dialog.getByRole("button", { name: "Show everyone" })).toBeDisabled();
+  // They have to say that they know it is for good.
+  await dialog.getByRole("button", { name: "Show everyone" }).click();
+  await expect(dialog.getByText("Tick this box first.")).toBeVisible();
   await dialog.getByLabel("I understand I can't close it again").check({ force: true });
 }

@@ -4,7 +4,17 @@ import path from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { addPasskeyDevice, openSeal, read, seal, setupToken, visitor, watch } from "./helpers";
+import {
+  addPasskeyDevice,
+  allowGuessing,
+  openSeal,
+  read,
+  seal,
+  setupToken,
+  signOut,
+  visitor,
+  watch,
+} from "./helpers";
 
 // The tests share one account, so they run in order on one page.
 test.describe.configure({ mode: "serial" });
@@ -24,21 +34,22 @@ test.afterAll(() => author.context().close());
 test("the first person sets it up, and can sign out and in again", async () => {
   await author.goto("/");
   await expect(author.getByRole("heading", { name: "Set up Escrow" })).toBeVisible();
+  await author.getByRole("button", { name: "Create my account" }).click();
+  await expect(author.getByText("Type the setup code first.")).toBeVisible();
   await author.getByLabel("Setup code").fill("wrong");
   await author.getByRole("button", { name: "Create my account" }).click();
-  await expect(author.getByRole("alert")).toBeVisible();
+  await expect(author.getByText("That isn't the setup code.")).toBeVisible();
 
   await author.getByLabel("Setup code").fill(await setupToken());
   await author.getByRole("button", { name: "Create my account" }).click();
   await expect(author.getByText("You haven't sealed anything yet")).toBeVisible();
 
-  await author.getByRole("button", { name: /Your account/ }).click();
-  await author.getByRole("menuitem", { name: "Sign out" }).click();
+  await signOut(author);
   await expect(author.getByRole("heading", { name: "Seal it now, show it later" })).toBeVisible();
 
   // Asking for a private page asks for a sign-in, and then carries on to it.
-  await author.goto("/new");
-  await author.getByRole("button", { name: /Sign in with face/ }).click();
+  await author.getByRole("link", { name: "Seal something" }).click();
+  await author.getByRole("button", { name: "Use face, fingerprint or PIN" }).click();
   await expect(author.getByRole("heading", { name: "Seal something" })).toBeVisible();
 });
 
@@ -79,44 +90,51 @@ test("text is sealed, shared, checked and opened", async ({ browser }) => {
   const friendProblems = watch(friend);
   await friend.goto(link);
   await expect(friend.getByRole("heading", { name: "My prediction" })).toBeVisible();
-  await expect(friend.getByText("It hasn't been opened yet.")).toBeVisible();
+  await expect(friend.getByText("Not opened yet")).toBeVisible();
   await expect(friend.getByText("Northfield")).toHaveCount(0);
   const words = await friend.locator(".words").innerText();
+  await expect(friend.locator(".words")).toHaveCount(1);
   expect(link).toContain(words.replaceAll(" ", "-"));
 
   // The original on its own isn't enough before the seal is opened, but with the key file it is.
   await friend.getByRole("link", { name: "I've been sent the original" }).click();
   await friend.getByLabel("What they gave you").fill(text);
-  await expect(friend.getByText("You need the key file too")).toBeVisible();
+  await expect(friend.getByText("You also need the key file")).toBeVisible();
   await friend.locator("input[type=file]").first().setInputFiles((await key.path())!);
   await expect(friend.getByText("Yes, it's the same")).toBeVisible();
   await friend.getByLabel("What they gave you").fill(`${text}\n`);
   await expect(friend.getByText("Yes, apart from spacing")).toBeVisible();
+  // It is drawn as the same seal, because only the spacing differs.
+  await expect(friend.locator(".words")).toHaveText([words, words]);
   await friend.getByLabel("What they gave you").fill(text.replace("2-1", "3-1"));
   await expect(friend.getByText("No, this is different")).toBeVisible();
+  await expect(friend.locator(".words").last()).not.toHaveText(words);
 
-  await author.getByRole("link", { name: "My seals" }).click();
-  await author.getByRole("link", { name: "My prediction" }).click();
+  // The list can go straight to the question, which is only asked once.
+  await author.getByRole("link", { name: "My seals" }).first().click();
+  await author.getByRole("link", { name: "Open… (My prediction)" }).click();
+  await author.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+  expect(new URL(author.url()).search).toBe("");
   await expect(author.getByText("Northfield will win 2-1.")).toBeVisible();
   await openSeal(author);
   await author.getByRole("button", { name: "Show everyone" }).click();
-  await expect(author.getByText("Everyone with your link can see this")).toBeVisible();
+  await expect(author.getByText("Everyone with your link can see this.")).toBeVisible();
 
   await friend.goto(`${link}/${hmac}`);
-  await expect(friend.getByText(/^This is exactly what was sealed on/)).toBeVisible();
+  await expect(friend.getByText("Opened, and exactly what was sealed").first()).toBeVisible();
   await expect(friend.locator(".content")).toHaveText(text);
 
   // Now the six words are enough, even misspelt.
   await friend.goto("/check");
-  await friend.getByLabel("Link or six words").fill(words.replace(/^(\w{4,})/, "$1x").toUpperCase());
+  await friend.getByLabel("The link or six words you were sent").fill(words.replace(/^(\w{4,})/, "$1x").toUpperCase());
   await friend.getByLabel("What they gave you").fill(text);
   await expect(friend.getByText("Yes, it's the same")).toBeVisible();
 
   await author.getByRole("button", { name: "Delete the original…" }).click();
   await author.getByRole("button", { name: "Delete the original", exact: true }).click();
-  await expect(author.getByText("Escrow has deleted what it had.")).toBeVisible();
+  await expect(author.getByText(/^You opened this, and deleted it on/)).toBeVisible();
   await friend.goto(link);
-  await expect(friend.getByText(/^Opened, and then deleted on/)).toBeVisible();
+  await expect(friend.getByText("Deleted", { exact: true })).toBeVisible();
   await expect(friend.getByText("Northfield")).toHaveCount(0);
   expect(friendProblems).toEqual([]);
   await friend.context().close();
@@ -127,12 +145,12 @@ test("a site that shows something else is caught", async ({ browser }) => {
   await author.goto(link.replace("/p/", "/seals/"));
   await openSeal(author);
   await author.getByRole("button", { name: "Show everyone" }).click();
-  await expect(author.getByText("Everyone with your link can see this")).toBeVisible();
+  await expect(author.getByText("Everyone with your link can see this.")).toBeVisible();
 
   const friend = await visitor(browser);
   await friend.route("**/content", (route) => route.fulfill({ body: "a lie" }));
   await friend.goto(link);
-  await expect(friend.getByText("This isn't what was sealed")).toBeVisible();
+  await expect(friend.getByText("Opened, but this isn't what was sealed").first()).toBeVisible();
   await expect(friend.getByText("a lie")).toHaveCount(0);
 
   // A link with the whole proof in it isn't fooled by another seal with the same words.
@@ -158,12 +176,12 @@ test("a file is sealed, and saved again exactly as it was", async ({ browser }, 
   await author.goto(link.replace("/p/", "/seals/"));
   await openSeal(author);
   await author.getByRole("button", { name: "Show everyone" }).click();
-  await expect(author.getByText("Everyone with your link can see this")).toBeVisible();
+  await expect(author.getByText("Everyone with your link can see this.")).toBeVisible();
 
   const friend = await visitor(browser);
   const friendProblems = watch(friend);
   await friend.goto(link);
-  await expect(friend.getByText(/^This is exactly what was sealed on/)).toBeVisible();
+  await expect(friend.getByText("Opened, and exactly what was sealed").first()).toBeVisible();
   await expect
     .poll(() => friend.locator("img.preview").evaluate((img: HTMLImageElement) => img.naturalWidth))
     .toBe(1);
@@ -187,16 +205,36 @@ test("someone who keeps the original can't leave without the key file", async ({
   await expect(author.getByText("First, make sure you have your key file")).toBeVisible();
   await author.goBack();
   await expect(author.getByText("First, make sure you have your key file")).toBeVisible();
-  await expect(author.getByRole("link", { name: "New", exact: true })).toHaveCount(0);
+  await expect(author.getByRole("link", { name: "New seal" })).toHaveCount(0);
   await author.getByRole("button", { name: "I have it" }).click();
 
   const { salt } = JSON.parse((await fs.readFile(key)).toString());
   expect(sent.filter((body) => body.includes("only I know") || body.includes(salt))).toEqual([]);
 
+  // Somebody checking another seal is told, and not shown this one instead.
+  const checker = await visitor(browser);
+  const other = await seal(author, { title: "Another", text: "something else" });
+  await checker.goto("/check");
+  await checker.getByLabel("The link or six words you were sent").fill(other);
+  await checker.getByLabel("What they gave you").fill("only I know");
+  await expect(checker.getByText("You also need the key file")).toBeVisible();
+  await checker.locator("input[type=file]").last().setInputFiles(key);
+  await expect(checker.getByText("This key file is for another seal")).toBeVisible();
+  await expect(checker.getByText("Yes, it's the same")).toHaveCount(0);
+  await expect(checker.getByLabel("The link or six words you were sent")).toHaveValue(other);
+  // On its own it says which seal it is for, and it is forgotten when they move to another.
+  await checker.getByLabel("The link or six words you were sent").fill("");
+  await checker.locator("input[type=file]").first().setInputFiles(key);
+  await expect(checker.getByText("Yes, it's the same")).toBeVisible();
+  await checker.getByLabel("The link or six words you were sent").fill(other);
+  await expect(checker.getByText("You also need the key file")).toBeVisible();
+  await checker.context().close();
+
   await author.goto(link.replace("/p/", "/seals/"));
   await openSeal(author);
   const dialog = author.getByRole("alertdialog", { name: "Open the seal?" });
-  await expect(dialog.getByRole("button", { name: "Show everyone" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Show everyone" }).click();
+  await expect(dialog.getByText("Add your key file first.")).toBeVisible();
   await dialog.locator("input[type=file]").first().setInputFiles(key);
   await dialog.getByText("Show the original here too (optional)").click();
   await dialog.getByLabel("The original, exactly as you sealed it").fill("only I knew");
@@ -206,31 +244,42 @@ test("someone who keeps the original can't leave without the key file", async ({
   await dialog.getByRole("button", { name: "Show everyone" }).click();
 
   const friend = await visitor(browser);
-  await expect(author.getByText("Everyone with your link can see this")).toBeVisible();
+  await expect(author.getByText("Everyone with your link can see this.")).toBeVisible();
   await friend.goto(link);
   await expect(friend.locator(".content")).toHaveText("only I know");
+  await expect(friend.getByText("Kept by whoever sealed it")).toHaveCount(0);
   await friend.context().close();
 });
 
 test("a withdrawn seal says so", async ({ browser }) => {
   const link = await seal(author, { title: "Second thoughts", text: "never mind" });
   await author.goto(link.replace("/p/", "/seals/"));
-  await author.getByRole("button", { name: "Withdraw…" }).click();
-  await author.getByRole("button", { name: "Delete the original" }).click();
-  await expect(author.getByText("Escrow has deleted what it had.")).toBeVisible();
+  await author.getByRole("button", { name: "Withdraw this seal…" }).click();
+  await author.getByRole("button", { name: "Withdraw", exact: true }).click();
+  await expect(author.getByText(/^You withdrew this on/)).toBeVisible();
 
   const friend = await visitor(browser);
   await friend.goto(link);
-  await expect(friend.getByText(/^Withdrawn on .* It was never opened\.$/)).toBeVisible();
+  await expect(friend.getByText("Withdrawn, and never opened")).toBeVisible();
   await friend.goto("/p/zoo-zoo-zoo-zoo-zoo-zoo");
   await expect(friend.getByText("We can't find that seal")).toBeVisible();
+  // They can type the words instead, even with a mistake.
+  await friend.getByRole("button", { name: "Find it" }).click();
+  await expect(friend.getByText("There's no seal with these words.")).toBeVisible();
+  const words = new URL(link).pathname.split("/")[2].split("-");
+  await friend.getByLabel("Six words").fill("only three words");
+  await friend.getByRole("button", { name: "Find it" }).click();
+  await expect(friend.getByText(/six words/).last()).toBeVisible();
+  await friend.getByLabel("Six words").fill(words.join(" ").toUpperCase());
+  await friend.getByRole("button", { name: "Find it" }).click();
+  await expect(friend.getByRole("heading", { name: "Second thoughts" })).toBeVisible();
   await friend.goto(link.replace("/p/", "/seals/"));
-  await expect(friend.getByRole("button", { name: /Sign in with face/ })).toBeVisible();
+  await expect(friend.getByRole("button", { name: "Use face, fingerprint or PIN" })).toBeVisible();
   await friend.context().close();
 });
 
 test("a session that ends doesn't lose what was typed", async () => {
-  await author.getByRole("link", { name: "New", exact: true }).click();
+  await author.getByRole("link", { name: "New seal" }).click();
   await author.getByLabel("Your text").fill("still here");
   await author.getByLabel("Title").fill("Interrupted");
   await author.context().clearCookies();
@@ -242,8 +291,8 @@ test("a session that ends doesn't lose what was typed", async () => {
 });
 
 test("a second passkey can be added and removed", async () => {
-  await author.goto("/passkeys");
-  await expect(author.getByText("You have only one passkey")).toBeVisible();
+  await author.goto("/account");
+  await expect(author.getByText("Add a second way in")).toBeVisible();
   // The same device can't be added twice.
   await author.getByRole("button", { name: "Add a passkey" }).click();
   await expect(author.getByText("This device already has a passkey for your account.")).toBeVisible();
@@ -253,7 +302,7 @@ test("a second passkey can be added and removed", async () => {
   await expect(author.getByRole("heading", { name: "Passkey 2" })).toBeVisible();
   await author.getByRole("button", { name: "Remove…" }).last().click();
   await author.getByRole("button", { name: "Remove passkey" }).click();
-  await expect(author.getByText("You have only one passkey")).toBeVisible();
+  await expect(author.getByText("Add a second way in")).toBeVisible();
 });
 
 test("it fits on a phone", async ({ browser }) => {
@@ -263,7 +312,7 @@ test("it fits on a phone", async ({ browser }) => {
     storageState: await author.context().storageState(),
   });
   const phone = await context.newPage();
-  const pages = ["/", "/new", "/check", "/passkeys", link, link.replace("/p/", "/seals/")];
+  const pages = ["/", "/new", "/check", "/account", "/nowhere", link, link.replace("/p/", "/seals/")];
   for (const address of pages) {
     await phone.goto(address);
     await expect(phone.getByRole("heading").first()).toBeVisible();
@@ -276,12 +325,11 @@ test("it fits on a phone", async ({ browser }) => {
 });
 
 test("someone who is invited can make an account, once", async ({ browser }) => {
-  await author.getByRole("button", { name: /Your account/ }).click();
-  await author.getByRole("menuitem", { name: "Invite people" }).click();
+  await author.getByRole("button", { name: "Account menu" }).click();
+  await author.getByRole("menuitem", { name: "Your account" }).click();
   await author.getByRole("button", { name: "Make an invite" }).click();
-  const link = await author.locator(".message b").innerText();
+  const link = await author.getByLabel("Invite link").inputValue();
   expect(link).toMatch(/\/join#[\w-]{22}$/);
-  await expect(author.getByText(/^Not used yet/)).toBeVisible();
 
   const guest = await visitor(browser);
   const guestProblems = watch(guest);
@@ -297,10 +345,9 @@ test("someone who is invited can make an account, once", async ({ browser }) => 
   expect(requests.map((url) => url.split("#")[0]).filter((url) => url.includes(token))).toEqual([]);
   expect(new URL(guest.url()).hash).toBe("");
 
-  await guest.getByRole("button", { name: /Your account/ }).click();
-  await expect(guest.getByRole("menuitem", { name: "Ways to sign in" })).toBeVisible();
-  await expect(guest.getByRole("menuitem", { name: "Invite people" })).toHaveCount(0);
+  // An address from before there was one account page.
   await guest.goto("/invites");
+  await expect(guest.getByRole("heading", { name: "Ways to sign in" })).toBeVisible();
   await expect(guest.getByText("Make an invite")).toHaveCount(0);
   expect(guestProblems).toEqual([]);
 
@@ -313,12 +360,12 @@ test("someone who is invited can make an account, once", async ({ browser }) => 
   await expect(late.getByText("You need an invite link")).toBeVisible();
 
   await author.reload();
-  await expect(author.getByText(/^Used\./)).toBeVisible();
+  await expect(author.getByText("Used", { exact: true })).toBeVisible();
   await author.getByRole("button", { name: "Make an invite" }).click();
-  await author.getByRole("button", { name: "Cancel…" }).click();
+  await author.getByRole("button", { name: "Cancel this invite…" }).click();
   await author.getByRole("button", { name: "Cancel invite" }).click();
-  await expect(author.getByText(/^Not used yet/)).toHaveCount(0);
-  await expect(author.locator(".message")).toHaveCount(0);
+  await expect(author.getByLabel("Invite link")).toHaveCount(0);
+  await expect(author.getByText("Not used yet")).toHaveCount(0);
 });
 
 test("without guess prevention, the original is all anybody needs", async ({ browser }) => {
@@ -340,20 +387,20 @@ test("without guess prevention, the original is all anybody needs", async ({ bro
   await expect(friend.getByText("Yes, it's the same")).toBeVisible();
 
   // The same words always make the same seal, so there can only be one.
-  await author.getByRole("link", { name: "New", exact: true }).click();
+  await author.getByRole("link", { name: "New seal" }).click();
   await author.getByLabel("Your text").fill(text);
   await author.getByLabel("Title").fill("Again");
-  await author.getByRole("switch", { name: /Prevent guessing/ }).uncheck({ force: true });
+  await allowGuessing(author);
   await author.getByRole("button", { name: "Seal it" }).click();
   await expect(author.getByText("You've already sealed exactly this")).toBeVisible();
 
-  await author.getByRole("link", { name: "My seals" }).click();
-  await author.getByRole("link", { name: "Coin toss" }).click();
+  await author.getByRole("link", { name: "My seals" }).first().click();
+  await author.getByRole("link", { name: "Coin toss", exact: true }).click();
   await openSeal(author);
   const dialog = author.getByRole("alertdialog", { name: "Open the seal?" });
   await dialog.getByLabel("The original, exactly as you sealed it").fill(text);
   await author.getByRole("button", { name: "Show everyone" }).click();
-  await expect(author.getByText("Everyone with your link can see this")).toBeVisible();
+  await expect(author.getByText("Everyone with your link can see this.")).toBeVisible();
   await expect(author.getByRole("button", { name: "Save key file" })).toHaveCount(0);
   await friend.goto(link);
   await expect(friend.locator(".content")).toHaveText(text);
@@ -364,13 +411,13 @@ test("without guess prevention, the original is all anybody needs", async ({ bro
 
 test("Escrow can keep the original of a seal anyone can check", async ({ browser }) => {
   const link = await seal(author, { title: "Best of three", text: "Two heads", guessable: true });
-  await author.getByRole("link", { name: "My seals" }).click();
-  await author.getByRole("link", { name: "Best of three" }).click();
+  await author.getByRole("link", { name: "My seals" }).first().click();
+  await author.getByRole("link", { name: "Best of three", exact: true }).click();
   await expect(author.getByText("Two heads")).toBeVisible();
   await openSeal(author);
   await author.getByRole("button", { name: "Show everyone" }).click();
-  await expect(author.getByText("Everyone with your link can see this")).toBeVisible();
+  await expect(author.getByText("Everyone with your link can see this.")).toBeVisible();
   const friend = await visitor(browser);
   await friend.goto(link);
-  await expect(friend.getByText(/^This is exactly what was sealed on/)).toBeVisible();
+  await expect(friend.getByText("Opened, and exactly what was sealed").first()).toBeVisible();
 });

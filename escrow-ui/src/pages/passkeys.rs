@@ -1,4 +1,4 @@
-use escrow_api::{Identity, Passkey, ProblemCode};
+use escrow_api::{Identity, Passkey};
 use gloo_timers::future::TimeoutFuture;
 use jiff::Timestamp;
 use wasm_bindgen_futures::spawn_local;
@@ -8,7 +8,8 @@ use yewi::prelude::*;
 use crate::api;
 use crate::app::use_session;
 use crate::browser::date;
-use crate::components::{Load, Page, ProblemAlert, use_load};
+use crate::components::{Load, ProblemAlert, subheading, use_load};
+use crate::pages::account::{Item, use_sign_out_when_expired};
 use crate::{passkey, sso};
 
 #[derive(Clone, PartialEq)]
@@ -17,6 +18,7 @@ enum Way {
     Identity(Identity),
 }
 
+/// The part of the account page about getting in.
 #[component]
 pub fn Passkeys() -> Html {
     let session = use_session();
@@ -34,16 +36,7 @@ pub fn Passkeys() -> Html {
         .map(|sso| sso.name.clone());
     let busy = use_state(|| false);
 
-    {
-        let set_me = session.set_me.clone();
-        use_effect_with(list.state.clone(), move |state| {
-            if let Load::Failed(problem) = state
-                && problem.code == ProblemCode::SignInRequired
-            {
-                set_me.emit(None);
-            }
-        });
-    }
+    use_sign_out_when_expired(&list.state);
 
     let add = {
         let (adding, problem, reload) = (adding.clone(), problem.clone(), list.reload.clone());
@@ -117,47 +110,58 @@ pub fn Passkeys() -> Html {
                 let removing = removing.clone();
                 html! { <Button size={Size::Small} on_click={move |_| removing.set(Some(way.clone()))}>{ "Remove…" }</Button> }
             };
+            let mut warning = None;
+            if last && usable == 0 {
+                let why = if passkeys[0].synced {
+                    "You have only one passkey. If you lose it, nobody can get you back in."
+                } else {
+                    "Your only passkey is on one device. If you lose that device, nobody can get you back in."
+                };
+                warning = Some(match &provider {
+                    Some(name) => {
+                        format!(
+                            "{why} Add another one, for example on your phone, or connect {name}."
+                        )
+                    }
+                    None => format!("{why} Add another one, for example on your phone."),
+                });
+            } else if let Some(name) = provider.as_ref().filter(|_| last) {
+                warning = Some(format!(
+                    "You can only sign in with {name}. If you lose your {name} account, nobody can get you back in. Add a passkey as well."
+                ));
+            }
             html! {
                 <>
-                    if last && usable == 0 {
-                        <Alert tone={Tone::Warn} title="You have only one passkey">
-                            { if passkeys[0].synced {
-                                "If you lose it, nobody can get you back in. Add another one, for example on your phone."
-                            } else {
-                                "It's only on one device. If you lose that device, nobody can get you back in. Add another one, for example on your phone."
-                            } }
-                        </Alert>
+                    if let Some(warning) = warning {
+                        <Alert tone={Tone::Warn} title="Add a second way in">{ warning }</Alert>
                     }
-                    if let Some(name) = provider.as_ref().filter(|_| last && usable == 1) {
-                        <Alert tone={Tone::Warn} title={format!("You can only sign in with {name}")}>
-                            { format!("If you lose your {name} account, nobody can get you back in. Add a passkey as well.") }
-                        </Alert>
-                    }
-                    { for passkeys.iter().enumerate().map(|(index, passkey)| html! {
-                        <Card key={passkey.id.clone()} title={format!("Passkey {}", index + 1)} level={2} actions={html! {
-                            if !(last && usable == 0) { { remove_button(Way::Passkey(passkey.clone())) } }
-                        }}>
-                            { added(passkey.created_at, passkey.last_used_at) }
-                            { if passkey.synced { "Backed up by your password manager or phone." } else { "Only on the device that made it." } }
-                        </Card>
-                    }) }
-                    { for identities.iter().map(|identity| {
-                        let name = provider.clone().filter(|_| identity.usable);
-                        html! {
-                            <Card key={identity.id} title={name.unwrap_or_else(|| "An earlier service".into())} level={2} actions={html! {
-                                if !(last && identity.usable) { { remove_button(Way::Identity(identity.clone())) } }
-                            }}>
-                                { added(identity.created_at, identity.last_used_at) }
-                                if !identity.usable { { "This site doesn't use it any more, so you can't sign in with it." } }
-                            </Card>
+                    <Card flush=true><ul class="list">
+                        { for passkeys.iter().enumerate().map(|(index, passkey)| html! {
+                            <Item key={passkey.id.clone()} icon={icons::FINGERPRINT_PATTERN} title={format!("Passkey {}", index + 1)}
+                                about={format!("{}{}", added(passkey.created_at, passkey.last_used_at), if passkey.synced { "Backed up by your password manager or phone." } else { "Only on the device that made it." })}>
+                                if !(last && usable == 0) { { remove_button(Way::Passkey(passkey.clone())) } }
+                            </Item>
+                        }) }
+                        { for identities.iter().map(|identity| {
+                            let name = provider.clone().filter(|_| identity.usable);
+                            let unusable = if identity.usable { "" } else { "This site doesn't use it any more, so you can't sign in with it." };
+                            html! {
+                                <Item key={identity.id} icon={icons::LOG_IN} title={name.unwrap_or_else(|| "An earlier service".into())}
+                                    about={format!("{}{unusable}", added(identity.created_at, identity.last_used_at))}>
+                                    if !(last && identity.usable) { { remove_button(Way::Identity(identity.clone())) } }
+                                </Item>
+                            }
+                        }) }
+                        if let Some(name) = provider.as_ref().filter(|_| usable == 0) {
+                            <Item icon={icons::LOG_IN} title={name.clone()} about={format!("Not connected. {name} will know that you use this site.")}>
+                                <Button size={Size::Small} loading={*linking} on_click={link}>{ format!("Connect {name}") }</Button>
+                            </Item>
                         }
-                    }) }
+                    </ul></Card>
                 </>
             }
         }
     };
-    let can_link =
-        matches!(&list.state, Load::Done(ways) if !ways.1.iter().any(|identity| identity.usable));
     let cancel = {
         let removing = removing.clone();
         Callback::from(move |()| removing.set(None))
@@ -167,21 +171,17 @@ pub fn Passkeys() -> Html {
         _ => ("Remove this passkey?", "Remove passkey"),
     };
     html! {
-        <Page title="Ways to sign in" narrow=true>
-            <PageHeader title="Ways to sign in" subtitle="A second one means that losing a device doesn't lock you out." actions={html! {
-                <>
-                    if let Some(name) = provider.as_ref().filter(|_| can_link) {
-                        <Button icon={icons::LINK} loading={*linking} on_click={link}>{ format!("Add {name}") }</Button>
-                    }
-                    <Button variant={ButtonVariant::Primary} icon={icons::PLUS} loading={*adding} on_click={add}>{ "Add a passkey" }</Button>
-                </>
-            }} />
+        <section class="group">
+            <div class="between">
+                { subheading("Ways to sign in") }
+                <Button icon={icons::PLUS} loading={*adding} on_click={add}>{ "Add a passkey" }</Button>
+            </div>
             <ProblemAlert problem={(*problem).clone()} />
             { body }
             <ConfirmDialog open={removing.is_some()} title={question} confirm_label={confirm} danger=true busy={*busy} on_confirm={remove} on_cancel={cancel}>
                 { "You won't be able to sign in with it any more, and anywhere it's signed in now will be signed out. Your seals aren't affected." }
             </ConfirmDialog>
-        </Page>
+        </section>
     }
 }
 

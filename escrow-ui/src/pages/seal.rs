@@ -2,13 +2,15 @@ use escrow_api::{Custody, Escrow, Opening, OriginalKind, Problem, ProblemCode, R
 use escrow_proof::{KeyFile, Salt, Words};
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
+use yew_router::prelude::{use_location, use_navigator};
 use yewi::prelude::*;
 
 use crate::api::{self, problem};
 use crate::app::{Route, use_session};
-use crate::browser::{date_time, describe_size, exact_time};
+use crate::browser::{date, date_time, describe_size, exact_time};
 use crate::components::{
-    Load, NotFound, Page, SealName, Shared, Technical, message, save_key_file, short_link, use_load,
+    Load, NotFound, Notice, Page, Seal, SealSize, Shared, Technical, Width, message, muted,
+    save_key_file, short_link, six_words, subheading, use_load,
 };
 use crate::contents::{ContentsView, use_contents};
 use crate::original::{Draft, OriginalInput};
@@ -73,17 +75,15 @@ pub fn SealDetail(props: &SealDetailProps) -> Html {
         }
         // Somebody else's: there is nothing more to see than on its public page.
         (_, Load::Done(own)) => html! {
-            <Page title="Not yours" narrow=true>
-                <EmptyState title="This isn't one of your seals" icon={icons::STAMP} actions={html! {
-                    <Button href={NavTarget::route(Route::Permalink { words: own.escrow.proof.words().to_string() })}>{ "See its public page" }</Button>
-                }} />
-            </Page>
+            <Notice title="This isn't one of your seals" icon={icons::STAMP} actions={html! {
+                <Button size={Size::Large} href={NavTarget::route(Route::Permalink { words: own.escrow.proof.words().to_string() })}>{ "See its public page" }</Button>
+            }} />
         },
         (_, Load::Failed(problem)) if problem.code == ProblemCode::NotFound => {
             html! { <NotFound /> }
         }
         (_, Load::Failed(problem)) => html! {
-            <Page title="Problem" narrow=true>
+            <Page title="Problem">
                 <ErrorState title="We can't show this seal" on_retry={found.reload.clone()}>{ problem.message.clone() }</ErrorState>
             </Page>
         },
@@ -113,7 +113,27 @@ fn Detail(props: &DetailProps) -> Html {
     let opening = props.own.opening.as_ref();
     let proof = escrow.proof;
     let words = proof.words();
-    let asking = use_state(|| None::<Asking>);
+    let sealed = escrow.state == State::Sealed;
+    // The list of seals has a button to open each one, which leads here.
+    let location = use_location();
+    let asking = use_state(|| {
+        let query = location.and_then(|location| location.query::<Vec<(String, String)>>().ok());
+        let open = query.is_some_and(|query| query.iter().any(|(key, _)| key == "open"));
+        (open && sealed).then_some(Asking::Open)
+    });
+    {
+        // It is only for arriving, and not for coming back or loading the page again.
+        let navigator = use_navigator().expect("pages are always inside a router");
+        let (arrived, words) = (asking.is_some(), words.to_string());
+        use_effect_with((), move |()| {
+            if arrived {
+                navigator.replace(&Route::Seal { words });
+            }
+        });
+    }
+    // Opening can't be undone, so they have to say that they know.
+    let understood = use_state(|| false);
+    let reminded = use_state(|| false);
     let busy = use_state(|| false);
     let failed = use_state(|| None::<AttrValue>);
     // What the author has to bring if Escrow doesn't have it.
@@ -125,12 +145,14 @@ fn Detail(props: &DetailProps) -> Html {
     let has_original = opening.is_some_and(|opening| opening.original.is_some());
     let guessable = escrow.guessable;
     let needs_key = escrow.custody == Custody::None && !guessable;
-    let sealed = escrow.state == State::Sealed;
 
     let ask = |what: Asking| {
         let (asking, failed) = (asking.clone(), failed.clone());
+        let (understood, reminded) = (understood.clone(), reminded.clone());
         Callback::from(move |_: MouseEvent| {
             failed.set(None);
+            understood.set(false);
+            reminded.set(false);
             asking.set(Some(what));
         })
     };
@@ -145,8 +167,13 @@ fn Detail(props: &DetailProps) -> Html {
         let escrow = Shared::new(escrow.clone());
         let limit = session.info.max_content;
         let set_me = session.set_me.clone();
+        let (understood, reminded) = (*understood, reminded.clone());
         Callback::from(move |()| {
             let Some(what) = *asking else { return };
+            if what == Asking::Open && !understood {
+                reminded.set(true);
+                return;
+            }
             let (asking, busy, failed) = (asking.clone(), busy.clone(), failed.clone());
             let (on_change, set_me) = (on_change.clone(), set_me.clone());
             let (key, draft) = ((*key).clone(), (*draft).clone());
@@ -207,23 +234,13 @@ fn Detail(props: &DetailProps) -> Html {
         })
     };
 
-    let actions = match escrow.state {
-        State::Sealed => html! {
-            <><Button on_click={ask(Asking::Withdraw)}>{ "Withdraw…" }</Button>
-            <Button variant={ButtonVariant::Primary} icon={icons::LOCK_OPEN} on_click={ask(Asking::Open)}>{ "Open the seal…" }</Button></>
-        },
-        State::Released => html! {
-            <Button on_click={ask(Asking::Erase)}>{ if has_original { "Delete the original…" } else { "Delete the key…" } }</Button>
-        },
-        State::Withdrawn | State::Erased => Html::default(),
-    };
     let original = match (
         opening.and_then(|opening| opening.original.as_ref()),
         &contents.state,
     ) {
         (None, _) => {
             let text = match escrow.state {
-                State::Withdrawn | State::Erased => "Escrow has deleted what it had.",
+                State::Withdrawn | State::Erased => "",
                 State::Released => {
                     "Escrow doesn't have the original. Send it to people yourself, and they can check it."
                 }
@@ -266,52 +283,112 @@ fn Detail(props: &DetailProps) -> Html {
         words: words.to_string(),
     });
 
+    let share = |variant: ButtonVariant| {
+        html! {
+            <CopyButton size={Size::Large} {variant} value={if sealed { message(words) } else { short_link(words) }}>{ if sealed { "Copy message" } else { "Copy link" } }</CopyButton>
+        }
+    };
+    // Nothing here should promise that people can see something that no longer matches.
+    let damaged = matches!(&contents.state, Load::Done(contents)
+        if contents.as_ref().as_ref().is_some_and(|contents| !contents.genuine));
+    let ended_on = escrow.ended_at.map(date).unwrap_or_default();
+    let next = match escrow.state {
+        State::Sealed => html! {
+            <Card class="roomy tinted"><Stack gap={Space::Lg}>
+                <div class="stacked">
+                    { subheading("Ready to show it?") }
+                    { muted(if damaged {
+                        "Everyone with your link will see that it was opened, but not what was inside. You can't close it again."
+                    } else if has_original {
+                        "Everyone with your link will see what you sealed, and that it never changed. You can't close it again."
+                    } else {
+                        "Everyone with your link will be able to check the original against your seal. You can't close it again."
+                    }) }
+                </div>
+                <Cluster gap={Space::Sm}>
+                    <Button size={Size::Large} variant={ButtonVariant::Primary} icon={icons::LOCK_OPEN} on_click={ask(Asking::Open)}>{ "Open the seal…" }</Button>
+                    { share(ButtonVariant::Default) }
+                </Cluster>
+            </Stack></Card>
+        },
+        State::Released => html! {
+            <Card class="roomy tinted tinted--ok"><div class="between">
+                <div class="stacked">
+                    { subheading("It's open") }
+                    { muted(if damaged { "People can't see what was inside, because it doesn't match your seal any more." } else if has_original { "Everyone with your link can see what you sealed." } else { "Everyone with your link can check the original against your seal." }) }
+                </div>
+                { share(ButtonVariant::Primary) }
+            </div></Card>
+        },
+        State::Withdrawn | State::Erased => html! {
+            <Card class="roomy"><div class="between">
+                <div class="stacked">
+                    { subheading(if escrow.state == State::Withdrawn { format!("You withdrew this on {ended_on}") } else { format!("You opened this, and deleted it on {ended_on}") }) }
+                    { muted(format!("It was sealed on {}. Escrow has deleted what it had, and your link says so.", date(escrow.created_at))) }
+                </div>
+                { share(ButtonVariant::Default) }
+            </div></Card>
+        },
+    };
+    let ended = matches!(escrow.state, State::Withdrawn | State::Erased);
+
     html! {
-        <Page title={escrow.label.clone()}>
-            <PageHeader title={escrow.label.clone()} meta={state_pill(escrow.state)} {actions} />
-            <div class="split">
-                <Card title={if sealed { "Only you can see this" } else if escrow.state == State::Released { "Everyone with your link can see this" } else { "The original" }} level={2}>
-                    { original }
-                </Card>
-                <Card title="What's happened" level={2}>
+        <Page title={escrow.label.clone()} width={Width::Form}>
+            <Breadcrumbs separator={BreadcrumbSeparator::Chevron}>
+                <Crumb href={NavTarget::route(Route::Home)}>{ "My seals" }</Crumb>
+                <Crumb current=true>{ escrow.label.clone() }</Crumb>
+            </Breadcrumbs>
+            <div class="named">
+                <Seal {proof} size={SealSize::Large} />
+                <div class="stacked">
+                    <div class="inline"><Heading level={HeadingLevel::H1} size={TextSize::Xxxl}>{ escrow.label.clone() }</Heading>{ state_pill(escrow.state) }</div>
+                    { six_words(proof) }
+                </div>
+            </div>
+            { next }
+            if !ended {
+                <Card title="What's inside" subtitle={match escrow.state {
+                    _ if damaged || !has_original => "",
+                    State::Sealed => "Only you can see this.",
+                    _ => "Everyone with your link can see this.",
+                }} level={2} class="roomy">{ original }</Card>
+                <Card title="What's happened" level={2} class="roomy">
                     <Timeline label="What's happened" run_off={TimelineRunOff::None}>
                         <TimelineItem title="Sealed" tone={Tone::Info} meta={date_time(escrow.created_at)} />
                         if escrow.custody == Custody::Held {
-                            <TimelineItem title="Escrow checked that the original matches the seal" tone={Tone::Ok} meta={date_time(escrow.created_at)} />
+                            <TimelineItem title="Escrow checked that the original matches the seal" tone={Tone::Info} meta={date_time(escrow.created_at)} />
                         }
                         if let Some(at) = escrow.released_at {
                             <TimelineItem title="Opened to everyone with your link" tone={Tone::Ok} meta={date_time(at)} />
                         }
-                        if let Some(at) = escrow.ended_at {
-                            <TimelineItem title={if escrow.state == State::Withdrawn { "Withdrawn, and deleted from Escrow" } else { "Deleted from Escrow" }} meta={date_time(at)} />
-                        }
                     </Timeline>
                 </Card>
-            </div>
-            <Card title="Your seal" level={2} actions={html! {
-                <CopyButton variant={ButtonVariant::Default} value={if sealed { message(words) } else { short_link(words) }}>{ if sealed { "Copy message" } else { "Copy link" } }</CopyButton>
-            }} footer={html! {
-                <Cluster>
-                    <Button icon={icons::EYE} href={open_seal}>{ "See what others see" }</Button>
+            }
+            <div class="between">
+                <Cluster gap={Space::Xs}>
+                    <Button variant={ButtonVariant::Subtle} icon={icons::EYE} href={open_seal}>{ "See what others see" }</Button>
                     if let Some(save_key) = save_key {
-                        <Button icon={icons::DOWNLOAD} on_click={save_key}>{ "Save key file" }</Button>
+                        <Button variant={ButtonVariant::Subtle} icon={icons::DOWNLOAD} on_click={save_key}>{ "Save key file" }</Button>
                     }
                 </Cluster>
-            }}>
-                <SealName {proof} />
-            </Card>
+                if sealed {
+                    <Button variant={ButtonVariant::Subtle} icon={icons::TRASH_2} on_click={ask(Asking::Withdraw)}>{ "Withdraw this seal…" }</Button>
+                } else if !ended {
+                    <Button variant={ButtonVariant::Subtle} icon={icons::TRASH_2} on_click={ask(Asking::Erase)}>{ if has_original { "Delete the original…" } else { "Delete the key…" } }</Button>
+                }
+            </div>
             <Technical {proof} link=true salt={opening.map(|opening| AttrValue::from(opening.salt.expose_hex().to_string()))}>
                 <DescriptionItem term="Sealed at">{ exact_time(escrow.created_at) }</DescriptionItem>
             </Technical>
 
             <ConfirmDialog open={*asking == Some(Asking::Open)} title="Open the seal?" confirm_label="Show everyone"
-                acknowledge="I understand I can't close it again" busy={*busy} error={(*failed).clone()}
-                disabled={needs_key && key.is_none()} on_confirm={confirm.clone()} on_cancel={cancel.clone()}>
+                busy={*busy} error={(*failed).clone()} on_confirm={confirm.clone()} on_cancel={cancel.clone()}>
                 <Stack>
                     if has_original {
                         <Text tag={TextTag::P}>{ "Anyone with your link will be able to read what you sealed, and may keep a copy." }</Text>
                     } else {
-                        <Text tag={TextTag::P}>{ if guessable {
+                        // Otherwise the first thing they would hear is Cancel.
+                        <Text tag={TextTag::P} attrs={attrs! { "tabindex" => "-1", "autofocus" => "" }}>{ if guessable {
                             "Anyone who has the original can already check it. Add it here, and everyone with your link will be able to read it."
                         } else {
                             "Anyone with your link will be able to check the original against your seal."
@@ -331,15 +408,22 @@ fn Detail(props: &DetailProps) -> Html {
                                 on_change={let draft = draft.clone(); move |next| draft.set(next)} />
                         </Panel>
                     }
+                    <div>
+                        <Checkbox checked={*understood} autofocus={has_original} invalid={*reminded && !*understood}
+                            on_change={let understood = understood.clone(); move |on| understood.set(on)}>{ "I understand I can't close it again" }</Checkbox>
+                        if *reminded && !*understood {
+                            <Text size={TextSize::Sm} tone={Tone::Danger} attrs={attrs! { "role" => "alert" }}>{ "Tick this box first." }</Text>
+                        }
+                    </div>
                 </Stack>
             </ConfirmDialog>
             <ConfirmDialog open={*asking == Some(Asking::Withdraw)} title="Withdraw this seal?" danger=true
-                confirm_label={if has_original { "Delete the original" } else { "Withdraw it" }} busy={*busy} error={(*failed).clone()}
+                confirm_label="Withdraw" busy={*busy} error={(*failed).clone()}
                 on_confirm={confirm.clone()} on_cancel={cancel.clone()}>
                 <Text tag={TextTag::P}>{ if has_original {
-                    "Escrow deletes the original. Your link will keep working and will say that you withdrew it."
+                    "Escrow deletes the original, so this seal can never be opened. Your link will say that you withdrew it. This can't be undone."
                 } else {
-                    "You won't be able to open it here any more. Your link will keep working and will say that you withdrew it."
+                    "You'll never be able to open this seal. Your link will say that you withdrew it. This can't be undone."
                 } }</Text>
             </ConfirmDialog>
             <ConfirmDialog open={*asking == Some(Asking::Erase)} title={if has_original { "Delete the original?" } else { "Delete the key?" }} danger=true

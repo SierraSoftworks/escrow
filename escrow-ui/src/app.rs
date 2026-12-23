@@ -4,18 +4,17 @@ use escrow_api::{Me, ServerInfo};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
-use yew_router::prelude::{BrowserRouter, Routable, use_route};
+use yew_router::prelude::{BrowserRouter, Redirect, Routable, use_route};
 use yewi::prelude::*;
 
 use crate::api;
 use crate::browser::window;
 use crate::components::{Load, NotFound, Shared, use_load};
+use crate::pages::account::Account;
 use crate::pages::check::Check;
 use crate::pages::home::Home;
-use crate::pages::invites::Invites;
 use crate::pages::join::Join;
 use crate::pages::new::{New, Sealed, SealedPage};
-use crate::pages::passkeys::Passkeys;
 use crate::pages::permalink::Permalink;
 use crate::pages::returned::Returned;
 use crate::pages::seal::SealDetail;
@@ -45,6 +44,9 @@ pub enum Route {
     /// The invite itself comes after a `#`, which browsers never send to a server.
     #[at("/join")]
     Join,
+    #[at("/account")]
+    Account,
+    /// Two pages that [`Self::Account`] replaced, which people may have saved.
     #[at("/passkeys")]
     Passkeys,
     #[at("/invites")]
@@ -146,7 +148,7 @@ fn Frame() -> Html {
 
     // Going back in the browser must not lose a key that hasn't been saved.
     if session.key_at_risk() && route != Route::Sealed {
-        return html! { <AppShell bar={html! { <AppBar brand={brand()} /> }}><SealedPage /></AppShell> };
+        return html! { <AppShell bar={html! { <AppBar class="bar" brand={brand()} /> }}><SealedPage /></AppShell> };
     }
     html! {
         <AppShell bar={html! { <Bar current={route.clone()} /> }}>{ page(route) }</AppShell>
@@ -171,8 +173,8 @@ fn page(route: Route) -> Html {
         Route::SignIn => html! { <SignInPage /> },
         Route::Returned => html! { <Returned /> },
         Route::Join => html! { <Join /> },
-        Route::Invites => html! { <Private><Invites /></Private> },
-        Route::Passkeys => html! { <Private><Passkeys /></Private> },
+        Route::Account => html! { <Private><Account /></Private> },
+        Route::Passkeys | Route::Invites => html! { <Redirect<Route> to={Route::Account} /> },
         Route::NotFound => html! { <NotFound /> },
     }
 }
@@ -207,19 +209,19 @@ struct BarProps {
 fn Bar(props: &BarProps) -> Html {
     let session = use_session();
     if session.key_at_risk() {
-        return html! { <AppBar brand={brand()} /> };
+        return html! { <AppBar class="bar" brand={brand()} /> };
     }
 
     let link = |route: Route, text: &'static str| {
         let here = props.current == route;
         html! {
-            <Link href={NavTarget::route(route)} variant={if here { LinkVariant::Default } else { LinkVariant::Subtle }}
+            <Link class="bar__page" href={NavTarget::route(route)}
                 attrs={if here { attrs! { "aria-current" => "page" } } else { Attrs::default() }}>{ text }</Link>
         }
     };
     let sign_out = {
         let set_me = session.set_me.clone();
-        Callback::from(move |()| {
+        Callback::from(move |_: MouseEvent| {
             let set_me = set_me.clone();
             spawn_local(async move {
                 // If it fails they are still signed in, and the page goes on saying so.
@@ -229,29 +231,27 @@ fn Bar(props: &BarProps) -> Html {
             });
         })
     };
-    let can_invite =
-        session.info.accepts_invites() && session.me.as_ref().is_some_and(|me| me.admin);
     let actions = if session.me.is_some() {
         html! {
-            <UserMenu name="Your account" on_sign_out={sign_out}>
-                <MenuItem icon={icons::KEY_ROUND} href={NavTarget::route(Route::Passkeys)}>{ "Ways to sign in" }</MenuItem>
-                if can_invite {
-                    <MenuItem icon={icons::USER_PLUS} href={NavTarget::route(Route::Invites)}>{ "Invite people" }</MenuItem>
-                }
-            </UserMenu>
+            <>
+                <Button class="bar__new" variant={ButtonVariant::Primary} icon={icons::PLUS} href={NavTarget::route(Route::New)}><span>{ "New seal" }</span></Button>
+                <MenuButton label="Account menu" icon={icons::CIRCLE_USER_ROUND} icon_only=true caret=false variant={ButtonVariant::Subtle} placement={Placement::BottomEnd}>
+                    <MenuItem icon={icons::KEY_ROUND} href={NavTarget::route(Route::Account)}>{ "Your account" }</MenuItem>
+                    <MenuItem icon={icons::LOG_OUT} on_select={sign_out}>{ "Sign out" }</MenuItem>
+                </MenuButton>
+            </>
         }
     } else {
         html! { <Button size={Size::Small} href={NavTarget::route(Route::SignIn)}>{ "Sign in" }</Button> }
     };
     html! {
-        <AppBar brand={brand()} {actions}>
-            <Cluster gap={Space::Lg} nowrap=true>
+        <AppBar class="bar" brand={brand()} {actions}>
+            <div class="bar__pages">
                 if session.me.is_some() {
                     { link(Route::Home, "My seals") }
-                    { link(Route::New, "New") }
                 }
                 { link(Route::Check, "Check") }
-            </Cluster>
+            </div>
         </AppBar>
     }
 }
