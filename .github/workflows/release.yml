@@ -1,0 +1,299 @@
+name: Release
+
+# Run this to cut a release. Everything is built and tested first, and the release is only published
+# once all of its files are attached.
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to increment
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+permissions:
+  contents: read
+
+concurrency: release
+
+env:
+  TRUNK_VERSION: "0.21.14"
+  # Of trunk-x86_64-unknown-linux-gnu.tar.gz. Change it along with the version.
+  TRUNK_SHA256: "f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b"
+  IMAGE: ghcr.io/sierrasoftworks/escrow
+
+jobs:
+  version:
+    name: Start release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check that this commit passed its tests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          passed="$(gh run list --workflow rust.yml --commit "$GITHUB_SHA" --event push \
+            --status success --json databaseId --jq length)"
+          if [ "$passed" = 0 ]; then
+            echo "::error::The Rust workflow hasn't passed for $GITHUB_SHA. Wait for it, or fix it, then try again."
+            exit 1
+          fi
+
+      - name: Choose the version
+        id: tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUMP: ${{ inputs.bump }}
+        run: |
+          latest="$(gh release list --exclude-drafts --exclude-pre-releases --json tagName,isLatest \
+            --jq '.[] | select(.isLatest) | .tagName')"
+          latest="${latest:-v0.0.0}"
+          IFS=. read -r major minor patch <<< "${latest#v}"
+          case "$BUMP" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+          esac
+          tag="v$major.$minor.$patch"
+          echo "Releasing $tag (previous: $latest)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      # The token can't tag a commit that is no longer the newest on main, and main can move on during
+      # the build. So make the tag now. This also moves a tag left behind by a release that failed.
+      - name: Create the tag
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: git push --force origin "$GITHUB_SHA:refs/tags/$TAG"
+
+  ui:
+    name: Build web pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [version]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+
+      - name: Install Trunk
+        run: |
+          curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error \
+            --retry 5 --retry-all-errors --output "$RUNNER_TEMP/trunk.tar.gz" \
+            "https://github.com/trunk-rs/trunk/releases/download/v${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${TRUNK_SHA256}  $RUNNER_TEMP/trunk.tar.gz" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/trunk"
+          tar -xzf "$RUNNER_TEMP/trunk.tar.gz" -C "$RUNNER_TEMP/trunk" trunk
+          echo "$RUNNER_TEMP/trunk" >> "$GITHUB_PATH"
+
+      - name: trunk build
+        working-directory: escrow-ui
+        run: trunk build --release --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ui-dist
+          path: escrow-ui/dist
+          if-no-files-found: error
+
+  build:
+    name: ${{ matrix.os }}-${{ matrix.arch }}
+    runs-on: ${{ matrix.run_on }}
+    timeout-minutes: 45
+    needs: [version, ui]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: linux, arch: amd64, run_on: ubuntu-latest, target: x86_64-unknown-linux-musl, extension: "" }
+          - { os: linux, arch: arm64, run_on: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, extension: "" }
+          - { os: darwin, arch: amd64, run_on: macos-latest, target: x86_64-apple-darwin, extension: "" }
+          - { os: darwin, arch: arm64, run_on: macos-latest, target: aarch64-apple-darwin, extension: "" }
+          - { os: windows, arch: amd64, run_on: windows-latest, target: x86_64-pc-windows-msvc, extension: ".exe" }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ui-dist
+          path: escrow-ui/dist
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - name: Install musl tools
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      # Only our own crates' versions change in the lockfile, so everything else stays locked.
+      - name: Set the version
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          VERSION="${TAG#v}" perl -0pi -e 's/^version = "[^"]*"/version = "$ENV{VERSION}"/m' Cargo.toml
+          cargo update --workspace
+
+      - name: cargo build
+        run: cargo build --release --locked -p escrow-server --target ${{ matrix.target }}
+
+      - name: Try the program
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+          PROGRAM: target/${{ matrix.target }}/release/escrow${{ matrix.extension }}
+        run: |
+          "$PROGRAM" --version | tee version.txt
+          grep -qF "${TAG#v}" version.txt
+          mkdir try && echo "It will rain on Tuesday." > try/prediction.txt
+          proof="$("$PROGRAM" seal --no-key-file try/prediction.txt | grep -oE 'v1-[0-9a-f]{64}' | head -n 1)"
+          "$PROGRAM" verify "$proof" try/prediction.txt --no-key-file
+
+      - name: Name the file
+        run: |
+          mkdir out
+          cp target/${{ matrix.target }}/release/escrow${{ matrix.extension }} \
+            out/escrow-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.extension }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binary-${{ matrix.os }}-${{ matrix.arch }}
+          path: out/*
+          if-no-files-found: error
+
+  docker:
+    name: Docker (${{ matrix.arch }})
+    runs-on: ${{ matrix.run_on }}
+    timeout-minutes: 20
+    needs: [build]
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, run_on: ubuntu-latest }
+          - { arch: arm64, run_on: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: binary-linux-${{ matrix.arch }}
+          path: .
+      - run: mv escrow-linux-${{ matrix.arch }} escrow && chmod +x escrow
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build an image to try
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: escrow:try
+      - name: Try the image
+        run: |
+          mkdir "$RUNNER_TEMP/config"
+          printf '[server]\nbase_url = "http://localhost:8080"\nlisten = "0.0.0.0:8080"\ndata_dir = "/data"\n' \
+            > "$RUNNER_TEMP/config/config.toml"
+          docker run --detach --name escrow --publish 8080:8080 \
+            --volume "$RUNNER_TEMP/config:/config:ro" escrow:try
+          if ! curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 1 \
+            http://localhost:8080/api/v1/health; then
+            docker logs escrow
+            exit 1
+          fi
+          curl --fail --silent --show-error http://localhost:8080/ | grep -qi '\.wasm'
+          docker stop escrow
+          test "$(docker inspect --format '{{.State.ExitCode}}' escrow)" = 0
+
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Without a tag, because docker-publish adds those once the release is out.
+      - name: Push the image
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+      - name: Export the digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: mkdir "$RUNNER_TEMP/digests" && touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [version, build, docker]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: binary-*
+          path: dist
+          merge-multiple: true
+      # This uploads everything to a draft, then publishes it.
+      - uses: SierraSoftworks/gh-releases@v1.1.0
+        id: release
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          release_tag: ${{ needs.version.outputs.tag }}
+          create: "true"
+          publish: "true"
+          overwrite: "true"
+          files: |
+            dist/escrow-linux-amd64
+            dist/escrow-linux-arm64
+            dist/escrow-darwin-amd64
+            dist/escrow-darwin-arm64
+            dist/escrow-windows-amd64.exe
+      - run: echo "Published [${{ steps.release.outputs.tag }}](${{ steps.release.outputs.url }})" >> "$GITHUB_STEP_SUMMARY"
+
+  docker-publish:
+    name: Publish image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [version, docker, release]
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digest-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=semver,pattern={{version}},value=${{ needs.version.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.version.outputs.tag }}
+      - name: Tag the image for both platforms
+        run: |
+          cd "$RUNNER_TEMP/digests"
+          # shellcheck disable=SC2046  # Each tag and digest is its own argument.
+          docker buildx imagetools create \
+            $(jq -r '.tags[] | "--tag " + .' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
+            $(printf "$IMAGE@sha256:%s " *)
+          docker buildx imagetools inspect "$IMAGE:${{ steps.meta.outputs.version }}" | tee -a "$GITHUB_STEP_SUMMARY"

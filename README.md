@@ -11,8 +11,12 @@ sealed.
 
 ## Installing
 
-You need a stable [Rust toolchain](https://rustup.rs) and [Trunk](https://trunkrs.dev). The web pages
-are built first, because they are embedded in the program:
+Download the program for your computer from the
+[releases page](https://github.com/SierraSoftworks/escrow/releases). The server is also published as
+an image, `ghcr.io/sierrasoftworks/escrow`.
+
+To build it yourself, you need a stable [Rust toolchain](https://rustup.rs) and
+[Trunk](https://trunkrs.dev). The web pages are built first, because they are embedded in the program:
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -84,6 +88,10 @@ After that, `sign_ups` in the `[accounts]` section decides who else can have an 
 - `open` lets in anyone who can reach the server. Look at the storage limits in `[limits]` first.
 - `closed` lets in nobody.
 
+To run it as a container, put `config.toml` in `/config` and keep `/data` on a volume. The
+configuration needs `listen = "0.0.0.0:8080"` and `data_dir = "/data"`. Only run one copy at a time on
+the same data.
+
 What the server promises, and its API, are described in [docs/server.md](docs/server.md).
 
 ## How it works
@@ -120,3 +128,6 @@ The tests in `e2e` drive a real browser against a real server. Build the pages a
 (cd escrow-ui && trunk build --release) && cargo build
 cd e2e && npm ci && npm run install-browsers && npm test
 ```
+
+To cut a release, run the **Release** workflow on `main` once its tests have passed. It chooses the next
+version, and publishes nothing unless everything builds and starts.
