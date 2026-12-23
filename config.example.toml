@@ -1,0 +1,33 @@
+# Escrow server configuration. Every setting is shown with its default.
+#
+# Any text can use "${{ env.NAME }}" to read an environment variable, which keeps secrets out of
+# this file. Check a file without starting the server with: escrow serve --check
+
+[server]
+# The address people visit. It must be https, unless it is localhost. A passkey only works at the
+# host it was made for, so changing the host later locks everyone out.
+base_url = "http://localhost:8080"
+
+# Where to accept connections. Escrow doesn't provide https itself, so put a proxy in front of it.
+listen = "127.0.0.1:8080"
+
+# Holds the two databases, their encryption key and the one-time setup token.
+data_dir = "data"
+
+# How many proxies in front of this server add the visitor's address to X-Forwarded-For. You
+# have to set this if base_url is https. It is usually 1. Too high, and visitors could avoid the rate
+# limits by making up an address. Too low, and they would all share one allowance.
+# trusted_proxy_hops = 1
+
+# Encrypts everything secret in the database. If you leave it out, a key is made for you in
+# escrow.sqlite.key. Without the right key, nothing the server keeps can ever be read.
+# Make one with: openssl rand -base64 32
+# secret_key = "${{ env.ESCROW_SECRET_KEY }}"
+
+# When you replace secret_key, move the old one here so that existing seals can still be opened.
+previous_secret_keys = []
+
+[limits]
+# The largest original the server will keep, up to 256MiB. People can seal larger files by keeping
+# the original themselves.
+max_content = "32MiB"

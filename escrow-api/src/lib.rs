@@ -1,0 +1,306 @@
+//! What the Escrow server and its clients say to each other.
+//!
+//! The browser UI and the server both use these types, so neither can drift from the other.
+//! A salt is only ever a [`Salt`], which hides itself from `{:?}`, and never a bare string.
+
+use escrow_proof::{Proof, Salt};
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
+/// The header that must carry [`Me::csrf_token`] on every request that changes something.
+pub const CSRF_HEADER: &str = "x-csrf-token";
+
+/// The multipart part holding the JSON half of a request that also carries the original.
+pub const DETAILS_PART: &str = "details";
+
+/// The multipart part holding the exact bytes of the original. It must come after
+/// [`DETAILS_PART`].
+pub const ORIGINAL_PART: &str = "original";
+
+/// The longest title an escrow may have, in characters.
+pub const MAX_LABEL_CHARS: usize = 200;
+
+/// The longest file name an escrow may keep, in characters.
+pub const MAX_NAME_CHARS: usize = 255;
+
+/// What anyone may know about this server before signing in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerInfo {
+    /// Nobody has an account yet, so the setup token is needed to make the first one.
+    pub setup_required: bool,
+    /// The largest original this server will keep, in bytes.
+    pub max_content: u64,
+}
+
+/// The signed-in account. There is no name to show, because accounts don't have one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Me {
+    pub created_at: Timestamp,
+    pub admin: bool,
+    /// Send this back in [`CSRF_HEADER`].
+    pub csrf_token: String,
+}
+
+/// What the server keeps for the author until release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Custody {
+    /// The original and the salt.
+    Held,
+    /// Only the salt.
+    Salt,
+    /// Neither.
+    None,
+}
+
+/// Where an escrow is in its life. It never goes back to `Sealed`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Sealed,
+    /// The author opened it.
+    Released,
+    /// The author gave up on it before opening it. Everything secret was destroyed.
+    Withdrawn,
+    /// It was opened, and its contents were destroyed afterwards.
+    Erased,
+}
+
+/// Whether an original was typed as a message or chosen as a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OriginalKind {
+    Text,
+    File,
+}
+
+/// Describes the bytes in the [`ORIGINAL_PART`] of the same request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewOriginal {
+    pub kind: OriginalKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// `POST /api/v1/escrows`
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewEscrow {
+    pub proof: Proof,
+    /// Public from the start.
+    pub label: String,
+    pub custody: Custody,
+    /// Required unless `custody` is `none`, when it must be left out.
+    #[serde(default, with = "salt", skip_serializing_if = "Option::is_none")]
+    pub salt: Option<Salt>,
+    /// Required if `custody` is `held`, and must be left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<NewOriginal>,
+}
+
+/// `POST /api/v1/escrows/{proof}/release`
+///
+/// Carries only what the server doesn't already have.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Release {
+    #[serde(default, with = "salt", skip_serializing_if = "Option::is_none")]
+    pub salt: Option<Salt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<NewOriginal>,
+}
+
+/// An escrow as anyone with its link sees it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Escrow {
+    pub proof: Proof,
+    pub label: String,
+    pub custody: Custody,
+    pub state: State,
+    /// When the server registered the proof.
+    pub created_at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub released_at: Option<Timestamp>,
+    /// When it was withdrawn or erased.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<Timestamp>,
+    /// Present only while the escrow is released.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening: Option<Opening>,
+    /// Whether the account asking is the one that sealed it.
+    #[serde(default)]
+    pub mine: bool,
+}
+
+/// What is needed to check a proof.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Opening {
+    #[serde(with = "salt::required")]
+    pub salt: Salt,
+    /// Missing if the server never had the original. If it is present, the server checked it
+    /// against the proof when it arrived.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<Original>,
+}
+
+/// An original the server holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Original {
+    pub kind: OriginalKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub size: u64,
+}
+
+/// `GET /api/v1/escrows`: the caller's own, newest first.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EscrowPage {
+    pub escrows: Vec<Escrow>,
+    /// Pass this as `before` to get the next page. Missing on the last page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<Proof>,
+}
+
+/// Starts making an account.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartRegistration {
+    /// The one-time token the server wrote to its data directory when it first started.
+    pub setup_token: String,
+}
+
+/// A passkey prompt for the browser to show.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasskeyChallenge {
+    pub challenge_id: String,
+    /// The `publicKey` options for `navigator.credentials`, with binary values as base64url.
+    pub options: serde_json::Value,
+}
+
+/// The browser's answer to a [`PasskeyChallenge`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PasskeyResponse {
+    pub challenge_id: String,
+    pub credential: serde_json::Value,
+}
+
+/// One of the caller's passkeys.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Passkey {
+    /// The credential id, as base64url.
+    pub id: String,
+    pub created_at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<Timestamp>,
+    /// Whether a password manager or cloud account keeps a copy, so that losing the device
+    /// doesn't lose the passkey.
+    pub synced: bool,
+}
+
+/// The body of every unsuccessful response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Problem {
+    pub code: ProblemCode,
+    /// A sentence fit to show to the person using the page.
+    pub message: String,
+}
+
+/// What went wrong, for code that needs to react to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProblemCode {
+    BadRequest,
+    SignInRequired,
+    /// The [`CSRF_HEADER`] was missing or stale. Fetch [`Me`] again and retry.
+    CsrfFailed,
+    Forbidden,
+    NotFound,
+    /// The escrow has moved on, so this can no longer be done to it.
+    WrongState,
+    /// The proof was already registered.
+    AlreadySealed,
+    /// Another escrow has the same six words. Seal again with a new salt.
+    WordsTaken,
+    /// The original and salt do not make this proof.
+    DoesNotMatch,
+    TooLarge,
+    TooManyRequests,
+    Internal,
+    /// A code this version doesn't know.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Salts travel as 64 hexadecimal digits.
+mod salt {
+    use super::*;
+    use serde::{Deserializer, Serializer, de};
+
+    pub fn serialize<S: Serializer>(salt: &Option<Salt>, s: S) -> Result<S::Ok, S::Error> {
+        match salt {
+            Some(salt) => required::serialize(salt, s),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Salt>, D::Error> {
+        Option::<String>::deserialize(d)?
+            .map(|text| text.parse().map_err(de::Error::custom))
+            .transpose()
+    }
+
+    pub mod required {
+        use super::*;
+
+        pub fn serialize<S: Serializer>(salt: &Salt, s: S) -> Result<S::Ok, S::Error> {
+            s.serialize_str(&salt.expose_hex())
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Salt, D::Error> {
+            String::deserialize(d)?.parse().map_err(de::Error::custom)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pretty_assertions::assert_eq;
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_new_escrow_reads_as_documented() {
+        let salt = Salt::from_bytes([0xab; 32]);
+        let proof = escrow_proof::prove(&salt, b"hello");
+        let body = json!({
+            "proof": proof.to_string(),
+            "label": "A prediction",
+            "custody": "held",
+            "salt": "ab".repeat(32),
+            "original": { "kind": "file", "name": "hello.txt" },
+        });
+
+        let parsed: NewEscrow = serde_json::from_value(body.clone()).unwrap();
+        assert_eq!(parsed.proof, proof);
+        assert_eq!(parsed.salt.as_ref().unwrap().expose(), salt.expose());
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), body);
+        assert!(!format!("{parsed:?}").contains("abab"));
+    }
+
+    #[test]
+    fn a_misspelled_field_is_refused_rather_than_ignored() {
+        // Silently dropping `sault` would register a proof whose salt the author thinks is safe.
+        assert!(serde_json::from_value::<Release>(json!({ "sault": "ab" })).is_err());
+        assert!(serde_json::from_value::<Release>(json!({ "salt": "ab" })).is_err());
+        assert!(serde_json::from_value::<Release>(json!({})).is_ok());
+    }
+
+    #[test]
+    fn an_older_client_survives_a_newer_problem_code() {
+        let code: ProblemCode = serde_json::from_value(json!("invented_later")).unwrap();
+        assert_eq!(code, ProblemCode::Unknown);
+    }
+}

@@ -1,5 +1,6 @@
 mod input;
 mod seal;
+mod serve;
 mod verify;
 
 use std::process::ExitCode;
@@ -15,6 +16,9 @@ pub enum Command {
     ///
     /// Exits with 0 if it is, 1 if it isn't, and 2 if it couldn't be checked.
     Verify(verify::Args),
+
+    /// Run the web service.
+    Serve(serve::Args),
 }
 
 impl Command {
@@ -22,6 +26,7 @@ impl Command {
         match self {
             Self::Seal(args) => args.run(),
             Self::Verify(args) => args.run(),
+            Self::Serve(args) => args.run(),
         }
     }
 }

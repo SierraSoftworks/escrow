@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["escrow-proof", "escrow-server"]
+members = ["escrow-api", "escrow-proof", "escrow-server"]
 default-members = ["escrow-server"]
 
 [workspace.package]
@@ -15,26 +15,53 @@ publish = false
 
 [workspace.dependencies]
 # ---- internal ----
+escrow-api = { path = "escrow-api" }
 escrow-proof = { path = "escrow-proof" }
 
+# ---- async / web ----
+actix-multipart = { version = "0.8.2", default-features = false }
+actix-web = { version = "4.20.0", default-features = false, features = ["macros", "cookies"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "async-await-macro"] }
+tokio = { version = "1.53.1", features = ["rt", "macros", "signal", "sync", "time"] }
+url = "2"
+
+# ---- storage ----
+include_dir = "0.7.4"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+tokio-rusqlite = "0.10.0"
+
 # ---- crypto ----
+aead-stream = { version = "0.6.0", features = ["alloc"] }
+aes-gcm = { version = "0.11.1", features = ["zeroize"] }
+base64 = "0.23.1"
 getrandom = "0.4"
 hex = "0.4.3"
 hmac = { version = "0.13.0", features = ["zeroize"] }
 sha2 = "0.11.0"
+subtle = "2.6"
+# Pure Rust, so cross-builds need no OpenSSL. `serde_relaxed` accepts the credential JSON that
+# browsers really send, and `custom` lets us rebuild a stored credential.
+webauthn_rp = { version = "0.3.0", features = ["custom", "serde_relaxed"] }
 zeroize = { version = "1.9.0", features = ["derive", "serde"] }
 
 # ---- text / serialization ----
+jiff = { version = "1.0.1", default-features = false, features = ["std", "serde"] }
+toml = "1.1.6"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 unicode-normalization = "0.1.24"
 
-# ---- errors / cli ----
-clap = { version = "4.6.7", features = ["derive", "cargo"] }
+# ---- telemetry / errors / cli ----
+clap = { version = "4.6.7", features = ["derive", "cargo", "env"] }
+dotenvy = "0.15.7"
 human-errors = { version = "0.2.4", features = ["pretty"] }
 thiserror = "2"
+tracing = "0.1.44"
+tracing-batteries = { git = "https://github.com/sierrasoftworks/tracing-batteries-rs.git", features = ["opentelemetry", "human_errors"] }
 
 # ---- dev ----
+ciborium = "0.2.2"
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"] }
 pretty_assertions = "1.4.1"
 proptest = "1"
 rstest = "0.28.0"

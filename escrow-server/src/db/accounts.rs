@@ -1,0 +1,326 @@
+//! Accounts, their passkeys and their sessions.
+
+use human_errors::Error;
+use jiff::Timestamp;
+use rusqlite::{OptionalExtension, Row, Transaction};
+
+use super::{Database, Stamp};
+
+/// How a passkey refers to its account. Random, so it says nothing about how many there are.
+pub type Handle = [u8; 16];
+
+pub type TokenHash = [u8; 32];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UserId(i64);
+
+#[derive(Debug, Clone)]
+pub struct User {
+    pub id: UserId,
+    pub handle: Handle,
+    pub admin: bool,
+    pub created_at: Timestamp,
+}
+
+pub struct NewPasskey {
+    pub credential_id: Vec<u8>,
+    pub public_key: Vec<u8>,
+    pub sign_count: u32,
+    pub backup_eligible: bool,
+    pub backup_state: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct PasskeyRow {
+    id: i64,
+    pub user_id: UserId,
+    pub handle: Handle,
+    pub credential_id: Vec<u8>,
+    pub public_key: Vec<u8>,
+    pub sign_count: u32,
+    pub backup_eligible: bool,
+    pub backup_state: bool,
+    pub created_at: Timestamp,
+    pub last_used_at: Option<Timestamp>,
+}
+
+impl PasskeyRow {
+    const SELECT: &str = "SELECT p.id, p.user_id, u.handle, p.credential_id, p.public_key, \
+         p.sign_count, p.backup_eligible, p.backup_state, p.created_at, p.last_used_at \
+         FROM passkeys p JOIN users u ON u.id = p.user_id";
+
+    fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            user_id: UserId(row.get(1)?),
+            handle: row.get(2)?,
+            credential_id: row.get(3)?,
+            public_key: row.get(4)?,
+            sign_count: row.get(5)?,
+            backup_eligible: row.get(6)?,
+            backup_state: row.get(7)?,
+            created_at: row.get::<_, Stamp>(8)?.get(),
+            last_used_at: row.get::<_, Option<Stamp>>(9)?.map(Stamp::get),
+        })
+    }
+}
+
+/// A session about to be started.
+pub struct NewSession {
+    pub token_hash: TokenHash,
+    pub expires_at: Timestamp,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Added {
+    Yes,
+    AlreadyRegistered,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Removed {
+    Yes,
+    NotFound,
+    /// Removing it would lock the account for good.
+    LastOne,
+}
+
+impl Database {
+    pub async fn has_users(&self) -> Result<bool, Error> {
+        self.read(any_users).await
+    }
+
+    /// Makes the first account, an administrator, and signs it in.
+    ///
+    /// Returns `false`, having done nothing, if there is already an account.
+    pub async fn create_first_user(
+        &self,
+        handle: Handle,
+        passkey: NewPasskey,
+        session: NewSession,
+    ) -> Result<bool, Error> {
+        self.write(move |tx| {
+            if any_users(tx)? {
+                return Ok(false);
+            }
+            let user = insert_user(tx, handle, true)?;
+            let passkey = insert_passkey(tx, user, &passkey)?;
+            insert_session(tx, user, passkey, &session)?;
+            Ok(true)
+        })
+        .await
+    }
+
+    pub async fn passkey(&self, credential_id: Vec<u8>) -> Result<Option<PasskeyRow>, Error> {
+        self.read(move |c| {
+            let sql = format!("{} WHERE p.credential_id = ?1", PasskeyRow::SELECT);
+            c.query_row(&sql, [credential_id], PasskeyRow::read)
+                .optional()
+        })
+        .await
+    }
+
+    /// An account's passkeys, oldest first.
+    pub async fn passkeys(&self, user: UserId) -> Result<Vec<PasskeyRow>, Error> {
+        self.read(move |c| {
+            let sql = format!("{} WHERE p.user_id = ?1 ORDER BY p.id", PasskeyRow::SELECT);
+            c.prepare(&sql)?
+                .query_map([user.0], PasskeyRow::read)?
+                .collect()
+        })
+        .await
+    }
+
+    pub async fn add_passkey(&self, user: UserId, passkey: NewPasskey) -> Result<Added, Error> {
+        self.write(move |tx| {
+            let taken = tx
+                .prepare("SELECT 1 FROM passkeys WHERE credential_id = ?1")?
+                .exists([&passkey.credential_id])?;
+            if taken {
+                return Ok(Added::AlreadyRegistered);
+            }
+            insert_passkey(tx, user, &passkey)?;
+            Ok(Added::Yes)
+        })
+        .await
+    }
+
+    pub async fn remove_passkey(
+        &self,
+        user: UserId,
+        credential_id: Vec<u8>,
+    ) -> Result<Removed, Error> {
+        self.write(move |tx| {
+            let found = tx
+                .prepare("SELECT 1 FROM passkeys WHERE user_id = ?1 AND credential_id = ?2")?
+                .exists((user.0, &credential_id))?;
+            if !found {
+                return Ok(Removed::NotFound);
+            }
+            let count: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM passkeys WHERE user_id = ?1",
+                [user.0],
+                |row| row.get(0),
+            )?;
+            if count == 1 {
+                return Ok(Removed::LastOne);
+            }
+            tx.execute(
+                "DELETE FROM passkeys WHERE credential_id = ?1",
+                [&credential_id],
+            )?;
+            Ok(Removed::Yes)
+        })
+        .await
+    }
+
+    /// Records that a passkey was used, and starts a session with it.
+    ///
+    /// Returns `false`, having done nothing, if the passkey has been removed or its counter
+    /// hasn't moved on since it was read, which is how a copied passkey gives itself away.
+    pub async fn sign_in(
+        &self,
+        passkey: &PasskeyRow,
+        sign_count: u32,
+        backup_state: bool,
+        session: NewSession,
+    ) -> Result<bool, Error> {
+        let (id, user) = (passkey.id, passkey.user_id);
+        self.write(move |tx| {
+            let updated = tx.execute(
+                "UPDATE passkeys SET sign_count = ?2, backup_state = ?3, last_used_at = ?4
+                 WHERE id = ?1 AND (?2 > sign_count OR (?2 = 0 AND sign_count = 0))",
+                (id, sign_count, backup_state, Stamp::now()),
+            )?;
+            if updated == 0 {
+                return Ok(false);
+            }
+            insert_session(tx, user, id, &session)?;
+            Ok(true)
+        })
+        .await
+    }
+
+    pub async fn session_user(&self, token_hash: TokenHash) -> Result<Option<User>, Error> {
+        self.read(move |c| {
+            c.query_row(
+                "SELECT u.id, u.handle, u.admin, u.created_at
+                 FROM sessions s JOIN users u ON u.id = s.user_id
+                 WHERE s.token_hash = ?1 AND s.expires_at > ?2",
+                (token_hash, Stamp::now()),
+                |row| {
+                    Ok(User {
+                        id: UserId(row.get(0)?),
+                        handle: row.get(1)?,
+                        admin: row.get(2)?,
+                        created_at: row.get::<_, Stamp>(3)?.get(),
+                    })
+                },
+            )
+            .optional()
+        })
+        .await
+    }
+
+    pub async fn end_session(&self, token_hash: TokenHash) -> Result<(), Error> {
+        self.write(move |tx| {
+            tx.execute("DELETE FROM sessions WHERE token_hash = ?1", [token_hash])
+        })
+        .await?;
+        Ok(())
+    }
+
+    pub async fn remove_expired_sessions(&self) -> Result<usize, Error> {
+        self.write(|tx| {
+            tx.execute(
+                "DELETE FROM sessions WHERE expires_at <= ?1",
+                [Stamp::now()],
+            )
+        })
+        .await
+    }
+
+    /// Makes another account that is already signed in, as sign-ups will one day.
+    #[cfg(test)]
+    pub async fn create_test_user(&self, session: NewSession) -> UserId {
+        let handle = crate::crypto::random().unwrap();
+        let passkey = NewPasskey {
+            credential_id: handle.to_vec(),
+            public_key: vec![],
+            sign_count: 0,
+            backup_eligible: false,
+            backup_state: false,
+        };
+        self.write(move |tx| {
+            let user = insert_user(tx, handle, false)?;
+            let passkey = insert_passkey(tx, user, &passkey)?;
+            insert_session(tx, user, passkey, &session)?;
+            Ok(user)
+        })
+        .await
+        .unwrap()
+    }
+}
+
+impl UserId {
+    pub(super) fn get(self) -> i64 {
+        self.0
+    }
+
+    pub(super) fn from_row(id: i64) -> Self {
+        Self(id)
+    }
+}
+
+fn any_users(c: &rusqlite::Connection) -> rusqlite::Result<bool> {
+    c.prepare("SELECT 1 FROM users")?.exists([])
+}
+
+fn insert_user(tx: &Transaction<'_>, handle: Handle, admin: bool) -> rusqlite::Result<UserId> {
+    tx.query_row(
+        "INSERT INTO users (handle, admin, created_at) VALUES (?1, ?2, ?3) RETURNING id",
+        (handle, admin, Stamp::now()),
+        |row| row.get(0).map(UserId),
+    )
+}
+
+fn insert_passkey(
+    tx: &Transaction<'_>,
+    user: UserId,
+    passkey: &NewPasskey,
+) -> rusqlite::Result<i64> {
+    tx.query_row(
+        "INSERT INTO passkeys (user_id, credential_id, public_key, sign_count, backup_eligible, \
+         backup_state, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) RETURNING id",
+        (
+            user.0,
+            &passkey.credential_id,
+            &passkey.public_key,
+            passkey.sign_count,
+            passkey.backup_eligible,
+            passkey.backup_state,
+            Stamp::now(),
+        ),
+        |row| row.get(0),
+    )
+}
+
+fn insert_session(
+    tx: &Transaction<'_>,
+    user: UserId,
+    passkey: i64,
+    session: &NewSession,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO sessions (token_hash, user_id, passkey_id, created_at, expires_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        (
+            session.token_hash,
+            user.0,
+            passkey,
+            Stamp::now(),
+            Stamp::from(session.expires_at),
+        ),
+    )?;
+    Ok(())
+}

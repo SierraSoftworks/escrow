@@ -54,5 +54,5 @@ jobs:
       # The ignored tests compare our proofs with OpenSSL's.
       - name: cargo test
         run: cargo test --locked --workspace -- --include-ignored
-      - name: Build the proof crate for the browser
-        run: cargo build --locked -p escrow-proof --target wasm32-unknown-unknown
+      - name: Build the shared crates for the browser
+        run: cargo build --locked -p escrow-proof -p escrow-api --target wasm32-unknown-unknown

@@ -1,0 +1,11 @@
+# Advisories with no fix available, and why they don't affect us. Remove each one as soon as a fixed
+# version can be used. Anything new should fail the security audit.
+[advisories]
+ignore = [
+    # `rsa`, through webauthn_rp: a timing leak when decrypting or signing. We only check signatures,
+    # which uses no secrets.
+    "RUSTSEC-2023-0071",
+    # `crypto-bigint` 0.5, through webauthn_rp: a timing leak with secret numbers. Again, we only
+    # check signatures. It needs webauthn_rp to move to p256 0.14.
+    "RUSTSEC-2026-0387",
+]

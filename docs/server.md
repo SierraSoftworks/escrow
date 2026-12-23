@@ -1,0 +1,105 @@
+# The server
+
+## What it promises
+
+- **Nothing secret is shown before release.** Until then, only the author can see the salt, the
+  original, or the original's name, kind and size. The title is public from the start.
+- **It never says whether something matches.** If the server compared guesses with a sealed proof, the
+  secret salt would protect nothing. Checking happens on your own device, once the salt is released.
+- **Authors are anonymous.** An account is a passkey, with no name or email. Public records never
+  mention or link accounts. The server's operator can see which seals share an account.
+- **What it keeps, it has checked.** An original is stored only if it makes the proof.
+- **Withdrawing and erasing destroy the contents.** The key that everything secret was encrypted with
+  is removed from the server's files before the request succeeds. The record stays, and says what
+  happened. Backups are the operator's to look after, and so are traces that a disk may keep of
+  files that have changed.
+
+It does not protect against its operator, who can read whatever it holds. If that matters, keep the
+original yourself.
+
+## The life of a seal
+
+```text
+sealed ──release──▶ released ──erase──▶ erased
+   └────withdraw──▶ withdrawn
+```
+
+Nothing ever goes back to sealed.
+
+| `custody` | The server keeps | To release it, send |
+| --- | --- | --- |
+| `held` | The original and the salt | Nothing |
+| `salt` | The salt | Nothing, or the original |
+| `none` | Neither | The salt, or both |
+
+## API
+
+Everything is under `/api/v1`, and the types are in the `escrow-api` crate. Errors are JSON, with a
+`code` for programs and a `message` for people.
+
+| Request | Who | What it does |
+| --- | --- | --- |
+| `GET /config` | Anyone | Shows the size limit, and whether setup is needed |
+| `GET /escrows/{proof}` | Anyone | Shows the public record, with the salt once released |
+| `GET /words/{six-words}` | Anyone | The same, found by its words |
+| `GET /escrows/{proof}/content` | Author, or anyone once released | Downloads the original |
+| `GET /escrows/{proof}/opening` | Author | Shows the salt and details of what the server holds |
+| `GET /escrows?before={proof}` | Signed in | Lists your own seals, newest first |
+| `POST /escrows` | Signed in | Seals something |
+| `POST /escrows/{proof}/release` | Author | Opens it to everyone |
+| `POST /escrows/{proof}/withdraw` | Author | Destroys a sealed one's contents |
+| `POST /escrows/{proof}/erase` | Author | Destroys a released one's contents |
+| `POST /auth/register/start`, `/finish` | Setup token | Makes the first account |
+| `POST /auth/sign-in/start`, `/finish` | Anyone | Signs in with a passkey |
+| `POST /auth/sign-out` | Signed in | Signs out |
+| `GET /me` | Signed in | Shows your account and CSRF token |
+| `GET /passkeys` | Signed in | Lists your passkeys |
+| `POST /passkeys/start`, `/finish` | Signed in | Adds another passkey |
+| `DELETE /passkeys/{id}` | Signed in | Removes one, and ends the sessions it started |
+| `GET /health` | Anyone | Succeeds if the database is working |
+
+When you are signed in, send the `csrf_token` from `/me` in an `x-csrf-token` header with every `POST`
+and `DELETE`.
+
+When you look something up by its words, check that the proof you get back makes those same words.
+Then the server can't show you a different record without you noticing.
+
+### Sending an original
+
+`POST /escrows` and `/release` take JSON. To include the original, send `multipart/form-data` instead,
+with that JSON in a part called `details`, followed by the exact bytes in a part called `original`:
+
+```json
+{
+  "proof": "v1-…",
+  "label": "My prediction",
+  "custody": "held",
+  "salt": "…",
+  "original": { "kind": "file", "name": "prediction.txt" }
+}
+```
+
+A request that contradicts itself is refused, and nothing in it is stored. For example, the server
+won't accept a salt if `custody` is `none`.
+
+## Storage
+
+There are two SQLite databases in the data folder:
+
+- `escrow.sqlite` has the accounts, the public records, and everything secret in encrypted form.
+- `escrow-keys.sqlite` has a random key for each seal, encrypted under the server's own key.
+
+A seal's key encrypts its salt, the original's details, and another key that encrypts the original in
+256 KiB pieces with AES-256-GCM. The pieces are chained, so they can't be altered, reordered or cut
+short without being noticed. Every encrypted value is tied to the seal it belongs to.
+
+The seals' keys are kept apart so that they can be destroyed for certain. SQLite can leave copies of a
+deleted row in its file, even when told to overwrite it. Only rebuilding the file removes them all,
+and this one is small enough to rebuild every time.
+
+Back up both databases, `escrow.sqlite` first, so that every seal in the copy has its key. A backup of
+the keys can still open whatever was withdrawn after it was made, so don't keep one longer than you
+need to.
+
+To replace the server's key, set the new one as `secret_key` and add the old one to
+`previous_secret_keys`. Existing seals stay under the old key, so keep it listed.

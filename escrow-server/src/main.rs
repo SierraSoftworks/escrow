@@ -3,7 +3,12 @@
 // This is a command line tool, so its answers belong on standard output.
 #![allow(clippy::print_stdout)]
 
+mod auth;
 mod cli;
+mod config;
+mod crypto;
+mod db;
+mod web;
 
 use std::process::ExitCode;
 

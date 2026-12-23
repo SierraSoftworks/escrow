@@ -6,8 +6,8 @@ Escrow makes a short proof of any file or message. The proof gives nothing away,
 it immediately. When you later reveal the original, anyone can check that it is exactly what you
 sealed.
 
-> **Status: early development.** The proof library and the `seal` and `verify` commands work. The
-> web service (SQLite storage, sign-in, links and the browser UI) has not been built yet.
+> **Status: early development.** The proof library, the command line and the server's API work. There
+> are no web pages yet, and the only account is the one its operator makes.
 
 ## Using the command line
 
@@ -42,6 +42,26 @@ from the key file:
 openssl dgst -sha256 -mac HMAC -macopt hexkey:<salt> prediction.txt
 ```
 
+## Running the server
+
+The server registers proofs, so that you can show when you made them, and gives each one a link. If
+you want, it also keeps the original for you, encrypted, until you release it.
+
+```sh
+cp config.example.toml config.toml
+escrow serve
+```
+
+[config.example.toml](config.example.toml) describes every setting. The first time it starts, the
+server writes two files to its data folder:
+
+- `escrow.sqlite.key` encrypts everything secret. **Back it up separately from the databases.**
+  Without it, nothing the server holds can ever be read.
+- `setup-token` makes the first account, and stops working once you have used it.
+
+There are no web pages yet, so for now you need your own client. The API, and what the server
+promises, are described in [docs/server.md](docs/server.md).
+
 ## How it works
 
 A proof is an HMAC-SHA-256 of the content, keyed with 32 random bytes. The exact format, and what a
@@ -50,7 +70,8 @@ proof does *not* show, are described in [docs/proof-format.md](docs/proof-format
 | Crate | Holds |
 | --- | --- |
 | `escrow-proof` | Salts, proofs, words, seal artwork and key files. No I/O, and builds for the browser. |
-| `escrow-server` | The `escrow` command, and in future the web service. |
+| `escrow-api` | What the server and its clients say to each other. Builds for the browser too. |
+| `escrow-server` | The `escrow` command, which includes the web service. |
 
 ## Developing
 

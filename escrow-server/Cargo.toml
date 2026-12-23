@@ -18,11 +18,38 @@ name = "escrow"
 path = "src/main.rs"
 
 [dependencies]
+escrow-api = { workspace = true }
 escrow-proof = { workspace = true }
+actix-multipart = { workspace = true }
+actix-web = { workspace = true }
+aead-stream = { workspace = true }
+aes-gcm = { workspace = true }
+base64 = { workspace = true }
 clap = { workspace = true }
+dotenvy = { workspace = true }
+futures-util = { workspace = true }
+getrandom = { workspace = true }
+hex = { workspace = true }
 human-errors = { workspace = true }
+include_dir = { workspace = true }
+jiff = { workspace = true }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+tokio = { workspace = true }
+tokio-rusqlite = { workspace = true }
+toml = { workspace = true }
+tracing = { workspace = true }
+tracing-batteries = { workspace = true }
+url = { workspace = true }
+webauthn_rp = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+ciborium = { workspace = true }
+p256 = { workspace = true }
+pretty_assertions = { workspace = true }
 rstest = { workspace = true }
 tempfile = { workspace = true }
