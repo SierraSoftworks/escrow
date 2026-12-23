@@ -5,6 +5,16 @@ updates:
     open-pull-requests-limit: 5
     schedule:
       interval: daily
+  - directory: /escrow-ui
+    package-ecosystem: cargo
+    open-pull-requests-limit: 5
+    schedule:
+      interval: daily
+  - directory: /e2e
+    package-ecosystem: npm
+    open-pull-requests-limit: 5
+    schedule:
+      interval: daily
   - directory: /
     package-ecosystem: github-actions
     open-pull-requests-limit: 5

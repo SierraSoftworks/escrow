@@ -6,16 +6,23 @@ Escrow makes a short proof of any file or message. The proof gives nothing away,
 it immediately. When you later reveal the original, anyone can check that it is exactly what you
 sealed.
 
-> **Status: early development.** The proof library, the command line and the server's API work. There
-> are no web pages yet, and the only account is the one its operator makes.
+> **Status: early development.** The command line, the server and its web pages work, but the only
+> account is the one its operator makes. Anyone can open a link or check something without one.
 
-## Using the command line
+## Installing
 
-Build it with a stable [Rust toolchain](https://rustup.rs):
+You need a stable [Rust toolchain](https://rustup.rs) and [Trunk](https://trunkrs.dev). The web pages
+are built first, because they are embedded in the program:
 
 ```sh
+rustup target add wasm32-unknown-unknown
+(cd escrow-ui && trunk build --release)
 cargo install --path escrow-server
 ```
+
+If you only want the command line, you can skip the first two.
+
+## Using the command line
 
 Seal a file, then share the proof it prints:
 
@@ -59,8 +66,10 @@ server writes two files to its data folder:
   Without it, nothing the server holds can ever be read.
 - `setup-token` makes the first account, and stops working once you have used it.
 
-There are no web pages yet, so for now you need your own client. The API, and what the server
-promises, are described in [docs/server.md](docs/server.md).
+Then open the address you set as `base_url`, and use the setup token to make your account. You sign in
+with a passkey, so there is no password.
+
+What the server promises, and its API, are described in [docs/server.md](docs/server.md).
 
 ## How it works
 
@@ -72,10 +81,27 @@ proof does *not* show, are described in [docs/proof-format.md](docs/proof-format
 | `escrow-proof` | Salts, proofs, words, seal artwork and key files. No I/O, and builds for the browser. |
 | `escrow-api` | What the server and its clients say to each other. Builds for the browser too. |
 | `escrow-server` | The `escrow` command, which includes the web service. |
+| `escrow-ui` | The web pages. It is built by Trunk, outside the workspace. |
 
 ## Developing
 
 ```sh
 cargo test --workspace -- --include-ignored   # the ignored tests need openssl
 cargo clippy --workspace --all-targets -- -D warnings
+```
+
+To work on the web pages, run `escrow serve` with `base_url = "http://localhost:8080"`, then
+`trunk serve` in `escrow-ui`, and open <http://localhost:8081>. Check them with:
+
+```sh
+cd escrow-ui
+cargo test
+cargo clippy --target wasm32-unknown-unknown --all-targets -- -D warnings
+```
+
+The tests in `e2e` drive a real browser against a real server. Build the pages and the server first:
+
+```sh
+(cd escrow-ui && trunk build --release) && cargo build
+cd e2e && npm ci && npm run install-browsers && npm test
 ```

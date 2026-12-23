@@ -2,6 +2,8 @@
 resolver = "3"
 members = ["escrow-api", "escrow-proof", "escrow-server"]
 default-members = ["escrow-server"]
+# This only builds for the browser. Trunk builds it, with its own lockfile.
+exclude = ["escrow-ui"]
 
 [workspace.package]
 version = "0.1.0"
@@ -20,7 +22,7 @@ escrow-proof = { path = "escrow-proof" }
 
 # ---- async / web ----
 actix-multipart = { version = "0.8.2", default-features = false }
-actix-web = { version = "4.20.0", default-features = false, features = ["macros", "cookies"] }
+actix-web = { version = "4.20.0", default-features = false, features = ["macros", "cookies", "compress-gzip"] }
 futures-util = { version = "0.3", default-features = false, features = ["std", "async-await-macro"] }
 tokio = { version = "1.53.1", features = ["rt", "macros", "signal", "sync", "time"] }
 url = "2"

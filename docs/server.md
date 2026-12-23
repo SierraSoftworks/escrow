@@ -17,6 +17,18 @@
 It does not protect against its operator, who can read whatever it holds. If that matters, keep the
 original yourself.
 
+## The web pages
+
+- **Seals are made and checked in the browser.** The server is asked for a seal by its six words, and
+  the page makes sure that the answer has those words. If the link holds the full proof, it compares
+  that too. An opened original is shown only once the page has worked out its proof again.
+- **What someone checks is never sent anywhere.** The page's security policy lets it talk only to its
+  own server.
+- **Files are never opened in the page**, apart from ordinary pictures. Everything else is a download.
+
+The pages come from the server too, so an operator who wanted to could change what they do. To check a
+seal without trusting the server at all, use `escrow verify` or OpenSSL.
+
 ## The life of a seal
 
 ```text

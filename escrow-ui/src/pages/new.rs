@@ -1,0 +1,342 @@
+use escrow_api::{Custody, Escrow, MAX_LABEL_CHARS, NewEscrow, OriginalKind, Problem, ProblemCode};
+use escrow_proof::{Proof, Salt};
+use wasm_bindgen_futures::spawn_local;
+use yew::prelude::*;
+use yew_router::prelude::{Redirect, use_navigator};
+use yewi::prelude::*;
+
+use crate::api::{self, problem};
+use crate::app::{Route, use_session};
+use crate::browser::{describe_size, picture, save_blob, window};
+use crate::components::{
+    Page, ProblemAlert, SealName, Shared, Technical, message, save_key_file, short_link,
+};
+use crate::original::{Draft, OriginalInput, Proving, use_proof};
+use crate::passkey;
+
+/// A seal that was made a moment ago. The salt is here only until the page is closed.
+pub struct Sealed {
+    pub proof: Proof,
+    pub salt: Salt,
+    pub custody: Custody,
+    pub name: Option<String>,
+    /// The key file is the only copy of the salt, and they haven't said that they have it.
+    pub at_risk: bool,
+}
+
+#[component]
+pub fn New() -> Html {
+    let session = use_session();
+    let navigator = use_navigator().expect("pages are always inside a router");
+    let draft = use_state(Draft::default);
+    let label = use_state(AttrValue::default);
+    let keep = use_state(|| false);
+    let salt_only = use_state(|| false);
+    // Made when the page opens, so that the seal on it is the one they will get.
+    let salt = use_state(|| Salt::generate().ok());
+    let busy = use_state(|| false);
+    let failed = use_state(|| None::<Problem>);
+    let tried = use_state(|| false);
+    let proving = use_proof(&draft, salt.as_ref());
+
+    let custody = match (*keep, *salt_only) {
+        (false, _) => Custody::Held,
+        (true, true) => Custody::Salt,
+        (true, false) => Custody::None,
+    };
+    let limit = describe_size(session.info.max_content);
+    let too_large = custody == Custody::Held && draft.size() > session.info.max_content;
+    let missing_title = label.trim().is_empty();
+    let long_title = label.trim().chars().count() > MAX_LABEL_CHARS;
+
+    let seal = {
+        let (draft, label, salt) = (draft.clone(), label.clone(), salt.clone());
+        let (busy, failed, tried) = (busy.clone(), failed.clone(), tried.clone());
+        let set_sealed = session.set_sealed.clone();
+        let blocked = draft.is_empty() || missing_title || long_title || too_large;
+        Callback::from(move |()| {
+            tried.set(true);
+            if blocked || *busy {
+                return;
+            }
+            let (draft, salt, label) = ((*draft).clone(), salt.clone(), label.trim().to_owned());
+            let (busy, failed) = (busy.clone(), failed.clone());
+            let (set_sealed, navigator) = (set_sealed.clone(), navigator.clone());
+            busy.set(true);
+            failed.set(None);
+            spawn_local(async move {
+                match submit(&draft, &label, custody, (*salt).clone()).await {
+                    Ok((escrow, used)) => {
+                        let at_risk = custody == Custody::None;
+                        if at_risk {
+                            save_key_file(escrow.proof, &used, draft.name());
+                        }
+                        set_sealed.emit(Some(Shared::new(Sealed {
+                            proof: escrow.proof,
+                            salt: used,
+                            custody,
+                            name: draft.name(),
+                            at_risk,
+                        })));
+                        navigator.push(&Route::Sealed);
+                    }
+                    Err(err) => {
+                        busy.set(false);
+                        failed.set(Some(err));
+                    }
+                }
+            });
+        })
+    };
+    let sign_in_again = {
+        let (failed, set_me) = (failed.clone(), session.set_me.clone());
+        Callback::from(move |_: MouseEvent| {
+            let (failed, set_me) = (failed.clone(), set_me.clone());
+            spawn_local(async move {
+                match passkey::sign_in().await {
+                    Ok(me) => {
+                        failed.set(None);
+                        set_me.emit(Some(me));
+                    }
+                    Err(err) => failed.set(Some(Problem {
+                        code: ProblemCode::SignInRequired,
+                        ..err
+                    })),
+                }
+            });
+        })
+    };
+
+    let title_error = match () {
+        () if long_title => format!("Use {MAX_LABEL_CHARS} characters or fewer."),
+        () if *tried && missing_title => "Give it a title.".into(),
+        () => String::new(),
+    };
+    let original_error = match (&proving, draft.kind) {
+        (Proving::Failed(problem), _) => Some(problem.message.clone()),
+        _ if too_large => Some(format!(
+            "This is {}, and Escrow can keep up to {limit}. You can still seal it if you keep the original yourself.",
+            describe_size(draft.size())
+        )),
+        (_, OriginalKind::Text) if *tried && draft.is_empty() => {
+            Some("Write what you want to seal.".into())
+        }
+        (_, OriginalKind::File) if *tried && draft.is_empty() => {
+            Some("Choose the file you want to seal.".into())
+        }
+        _ => None,
+    };
+    let what = match draft.kind {
+        OriginalKind::Text => "text",
+        OriginalKind::File => "file",
+    };
+    let note = match custody {
+        Custody::Held => format!("Your {what} is sent to Escrow and locked away."),
+        _ => format!("Your {what} stays on this device."),
+    };
+    let waiting = match proving {
+        Proving::Working => "Reading your file…",
+        _ => "Your seal appears here as you type or choose a file.",
+    };
+    let sign_in_needed = failed
+        .as_ref()
+        .is_some_and(|problem| problem.code == ProblemCode::SignInRequired);
+
+    html! {
+        <Page title="Seal something">
+            <PageHeader title="Seal something" subtitle="Lock in what you know today. Show it later, and anyone can tell it hasn't changed." />
+            <div class="split">
+                <Card title="What do you want to seal?" level={2}>
+                    <Stack>
+                        <OriginalInput draft={(*draft).clone()} text_label="Your text" hint="Kept secret until you open the seal."
+                            file_hint={if *keep { "Photos, documents, anything.".to_owned() } else { format!("Photos, documents, anything up to {limit}.") }}
+                            on_change={let draft = draft.clone(); move |next| draft.set(next)} />
+                        if let Some(error) = original_error {
+                            <Alert tone={Tone::Danger}>{ error }</Alert>
+                        }
+                        <Field label="Title" hint="Not secret. People you share with will see this." error={text(title_error)}>
+                            <TextInput value={(*label).clone()} on_input={let label = label.clone(); move |text: String| label.set(text.into())} />
+                        </Field>
+                    </Stack>
+                </Card>
+                <Card title="Who keeps the original?" level={2}>
+                    <RadioGroup value={if *keep { "me" } else { "escrow" }} label="Who keeps the original?"
+                        on_change={let keep = keep.clone(); move |value: AttrValue| keep.set(value == "me")}>
+                        <RadioCard value="escrow" description="We lock it away. When you're ready, one button shows it to everyone you shared with.">{ "Escrow keeps it safe (recommended)" }</RadioCard>
+                        <RadioCard value="me" description="It never leaves this device. You get a key file to look after. If you lose it, nobody can ever open the seal.">{ "I'll keep it myself" }</RadioCard>
+                    </RadioGroup>
+                </Card>
+            </div>
+            <Card title="Your seal" level={2} subtitle="Made from what you want to seal. Change one letter and it looks completely different." footer={html! {
+                <Stack>
+                    if sign_in_needed {
+                        <Alert tone={Tone::Warn} title="You've been signed out" actions={html! { <Button on_click={sign_in_again}>{ "Sign in" }</Button> }}>
+                            { "Sign in again, and then seal it. Nothing here has been lost." }
+                        </Alert>
+                    } else {
+                        <ProblemAlert problem={(*failed).clone()} />
+                    }
+                    if salt.is_none() {
+                        <Alert tone={Tone::Danger}>{ "Your browser couldn't make a random number, so nothing can be sealed safely here. Try another browser." }</Alert>
+                    }
+                    <Cluster justify={Justify::Between}>
+                        <Text size={TextSize::Sm} color={TextColor::Muted}>{ note }</Text>
+                        <Button variant={ButtonVariant::Primary} size={Size::Large} icon={icons::STAMP} loading={*busy} disabled={salt.is_none()} on_click={seal.reform(|_| ())}>{ "Seal it" }</Button>
+                    </Cluster>
+                </Stack>
+            }}>
+                <SealName proof={proving.proof()} {waiting} />
+            </Card>
+            <Technical proof={proving.proof()} salt={salt.as_ref().map(|salt| AttrValue::from(salt.expose_hex().to_string()))}>
+                <DescriptionItem term="Another way" wide=true>
+                    <Checkbox checked={*salt_only} disabled={!*keep} on_change={let salt_only = salt_only.clone(); move |on| salt_only.set(on)}
+                        description="For when you keep the original yourself. You don't need the key file, because opening the seal publishes the salt.">{ "Store only the salt" }</Checkbox>
+                </DescriptionItem>
+            </Technical>
+        </Page>
+    }
+}
+
+fn text(text: String) -> Html {
+    if text.is_empty() {
+        Html::default()
+    } else {
+        html! { { text } }
+    }
+}
+
+/// Seals it, trying again with another salt if its six words are already in use.
+async fn submit(
+    draft: &Draft,
+    label: &str,
+    custody: Custody,
+    salt: Option<Salt>,
+) -> api::Result<(Escrow, Salt)> {
+    let no_salt =
+        || problem("Your browser couldn't make a random number, so this can't be sealed.");
+    let mut salt = salt.ok_or_else(no_salt)?;
+    let original = match custody {
+        Custody::Held => Some(
+            draft
+                .blob()
+                .ok_or_else(|| problem("Your browser couldn't prepare the original."))?,
+        ),
+        _ => None,
+    };
+    for _ in 0..3 {
+        let proof = draft.prove(&salt).await?;
+        let new = NewEscrow {
+            proof,
+            label: label.to_owned(),
+            custody,
+            salt: (custody != Custody::None).then(|| salt.clone()),
+            original: original.is_some().then(|| draft.describe()),
+        };
+        match api::seal(&new, original.as_ref()).await {
+            Ok(escrow) if escrow.proof == proof => return Ok((escrow, salt)),
+            Ok(_) => return Err(problem("The server answered about a different seal.")),
+            Err(err) if err.code == ProblemCode::WordsTaken => {
+                salt = Salt::generate().map_err(|_| no_salt())?;
+            }
+            // The last attempt may have worked although its answer never arrived.
+            Err(err) if err.code == ProblemCode::AlreadySealed => {
+                let escrow = api::escrow(proof).await?;
+                return if escrow.mine {
+                    Ok((escrow, salt))
+                } else {
+                    Err(err)
+                };
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Err(problem(
+        "We couldn't find six words for it. Please try again.",
+    ))
+}
+
+/// What to do with a seal once it is made.
+#[component]
+pub fn SealedPage() -> Html {
+    let session = use_session();
+    let no_picture = use_state(|| false);
+    let Some(sealed) = session.sealed.clone() else {
+        // The page was reloaded, so what it needs has gone. The seal itself is in the list.
+        return html! { <Redirect<Route> to={Route::Home} /> };
+    };
+    let words = sealed.proof.words();
+
+    let save_key = {
+        let sealed = sealed.clone();
+        Callback::from(move |_: MouseEvent| {
+            save_key_file(sealed.proof, &sealed.salt, sealed.name.clone());
+        })
+    };
+    let have_key = {
+        let (sealed, set_sealed) = (sealed.clone(), session.set_sealed.clone());
+        Callback::from(move |_: MouseEvent| {
+            set_sealed.emit(Some(Shared::new(Sealed {
+                proof: sealed.proof,
+                salt: sealed.salt.clone(),
+                custody: sealed.custody,
+                name: sealed.name.clone(),
+                at_risk: false,
+            })));
+        })
+    };
+    let save_picture = {
+        let (proof, no_picture) = (sealed.proof, no_picture.clone());
+        Callback::from(move |_: MouseEvent| {
+            let no_picture = no_picture.clone();
+            spawn_local(async move {
+                let saved = picture(proof)
+                    .await
+                    .is_some_and(|blob| save_blob(&format!("{}.png", proof.words()), &blob));
+                no_picture.set(!saved);
+            });
+        })
+    };
+    let print = Callback::from(|_: MouseEvent| {
+        let _ = window().print();
+    });
+    let key_name = format!("{words}.escrow-key.json");
+
+    html! {
+        <Page title="It's sealed" narrow=true>
+            <PageHeader title="It's sealed" subtitle="Now send it to someone. They can see that you sealed something, but not what." />
+            if sealed.at_risk {
+                <Alert tone={Tone::Warn} title="First, make sure you have your key file" actions={html! {
+                    <><Button variant={ButtonVariant::Primary} on_click={have_key}>{ "I have it" }</Button><Button icon={icons::DOWNLOAD} on_click={save_key.clone()}>{ "Save it again" }</Button></>
+                }}>
+                    { format!("It's called “{key_name}” and should be with your other downloads. You need it and the original to open this seal. We don't have a copy of either.") }
+                </Alert>
+            }
+            <Card><SealName proof={sealed.proof} /></Card>
+            <Card title="Send this message" level={2} actions={html! {
+                <CopyButton variant={ButtonVariant::Primary} value={message(words)}>{ "Copy message" }</CopyButton>
+            }} footer={html! {
+                <Cluster>
+                    <CopyButton variant={ButtonVariant::Default} value={short_link(words)}>{ "Copy link only" }</CopyButton>
+                    <Button icon={icons::IMAGE} on_click={save_picture}>{ "Save as picture" }</Button>
+                    <Button icon={icons::PRINTER} on_click={print}>{ "Print" }</Button>
+                </Cluster>
+            }}>
+                <div class="message">{ "I've sealed something and will show you later. This link proves I haven't changed it: " }<b>{ short_link(words) }</b></div>
+            </Card>
+            if *no_picture {
+                <Alert tone={Tone::Danger}>{ "Your browser couldn't make the picture. A screenshot works just as well." }</Alert>
+            }
+            if !sealed.at_risk {
+                <Alert tone={Tone::Info} title={if sealed.custody == Custody::None { "Keep your key file safe" } else { "Keep a spare key" }}
+                    actions={html! { <Button icon={icons::DOWNLOAD} on_click={save_key}>{ "Save key file" }</Button> }}>
+                    { match sealed.custody {
+                        Custody::Held => "Optional, because Escrow is keeping the original. With this file and the original, you can prove your seal even if this site is gone.",
+                        Custody::Salt => "Optional, because Escrow is keeping the key. Look after the original yourself, because we don't have it.",
+                        Custody::None => "You need it and the original to open this seal. We don't have a copy of either.",
+                    } }
+                </Alert>
+            }
+            <Technical proof={sealed.proof} salt={AttrValue::from(sealed.salt.expose_hex().to_string())} link=true />
+        </Page>
+    }
+}

@@ -1,0 +1,238 @@
+//! The frame around every page, and what they share.
+
+use escrow_api::{Me, ServerInfo};
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::spawn_local;
+use yew::prelude::*;
+use yew_router::prelude::{BrowserRouter, Routable, use_route};
+use yewi::prelude::*;
+
+use crate::api;
+use crate::browser::window;
+use crate::components::{Load, NotFound, Shared, use_load};
+use crate::pages::check::Check;
+use crate::pages::home::Home;
+use crate::pages::new::{New, Sealed, SealedPage};
+use crate::pages::passkeys::Passkeys;
+use crate::pages::permalink::Permalink;
+use crate::pages::seal::SealDetail;
+use crate::pages::sign_in::{SignIn, SignInPage};
+
+#[derive(Debug, Clone, PartialEq, Routable)]
+pub enum Route {
+    #[at("/")]
+    Home,
+    #[at("/new")]
+    New,
+    #[at("/new/sealed")]
+    Sealed,
+    #[at("/seals/:words")]
+    Seal { words: String },
+    #[at("/p/:words")]
+    Permalink { words: String },
+    #[at("/p/:words/:proof")]
+    FullPermalink { words: String, proof: String },
+    #[at("/check")]
+    Check,
+    #[at("/sign-in")]
+    SignIn,
+    #[at("/passkeys")]
+    Passkeys,
+    #[not_found]
+    #[at("/not-found")]
+    NotFound,
+}
+
+/// What every page can see: the server, who is signed in, and the seal that was just made.
+#[derive(Clone, PartialEq)]
+pub struct Session {
+    pub info: ServerInfo,
+    pub me: Option<Me>,
+    pub set_me: Callback<Option<Me>>,
+    pub sealed: Option<Shared<Sealed>>,
+    pub set_sealed: Callback<Option<Shared<Sealed>>>,
+}
+
+impl Session {
+    /// Whether leaving now would lose the only copy of a key.
+    pub fn key_at_risk(&self) -> bool {
+        self.sealed.as_ref().is_some_and(|sealed| sealed.at_risk)
+    }
+}
+
+#[hook]
+pub fn use_session() -> Session {
+    use_context::<Session>().expect("pages are always inside the app")
+}
+
+#[component]
+pub fn App() -> Html {
+    let start = use_load((), |()| async {
+        Ok((api::info().await?, api::me().await?))
+    });
+    match &start.state {
+        Load::Loading => html! { <Loading label="Opening Escrow" layout={LoadingLayout::Block} /> },
+        Load::Failed(problem) => html! {
+            <ErrorState title="We can't open Escrow" on_retry={start.reload.clone()}>{ problem.message.clone() }</ErrorState>
+        },
+        Load::Done(ready) => html! { <Ready info={ready.0.clone()} me={ready.1.clone()} /> },
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct ReadyProps {
+    info: ServerInfo,
+    me: Option<Me>,
+}
+
+#[component]
+fn Ready(props: &ReadyProps) -> Html {
+    let me = use_state(|| props.me.clone());
+    let setup_required = use_state(|| props.info.setup_required);
+    let sealed = use_state(|| None);
+    let session = Session {
+        info: ServerInfo {
+            setup_required: *setup_required,
+            ..props.info.clone()
+        },
+        me: (*me).clone(),
+        set_me: {
+            let sealed = sealed.clone();
+            Callback::from(move |next: Option<Me>| {
+                match next {
+                    Some(_) => setup_required.set(false),
+                    None => sealed.set(None),
+                }
+                me.set(next);
+            })
+        },
+        sealed: (*sealed).clone(),
+        set_sealed: Callback::from(move |next| sealed.set(next)),
+    };
+
+    use_effect_with(session.key_at_risk(), |&at_risk| {
+        let warn = at_risk.then(|| {
+            Closure::<dyn Fn(web_sys::Event)>::new(|event: web_sys::Event| event.prevent_default())
+        });
+        window().set_onbeforeunload(warn.as_ref().map(|warn| warn.as_ref().unchecked_ref()));
+        move || {
+            window().set_onbeforeunload(None);
+            drop(warn);
+        }
+    });
+
+    html! {
+        <ContextProvider<Session> context={session}>
+            <BrowserRouter><Frame /></BrowserRouter>
+        </ContextProvider<Session>>
+    }
+}
+
+#[component]
+fn Frame() -> Html {
+    let session = use_session();
+    let route = use_route::<Route>().unwrap_or(Route::NotFound);
+
+    // Going back in the browser must not lose a key that hasn't been saved.
+    if session.key_at_risk() && route != Route::Sealed {
+        return html! { <AppShell bar={html! { <AppBar brand={brand()} /> }}><SealedPage /></AppShell> };
+    }
+    html! {
+        <AppShell bar={html! { <Bar current={route.clone()} /> }}>{ page(route) }</AppShell>
+    }
+}
+
+fn page(route: Route) -> Html {
+    match route {
+        Route::Home => html! { <Home /> },
+        Route::New => html! { <Private><New /></Private> },
+        Route::Sealed => html! { <Private><SealedPage /></Private> },
+        Route::Seal { words } => {
+            html! { <Private><SealDetail key={words.clone()} words={words.clone()} /></Private> }
+        }
+        Route::Permalink { words } => {
+            html! { <Permalink key={words.clone()} words={words.clone()} /> }
+        }
+        Route::FullPermalink { words, proof } => {
+            html! { <Permalink key={format!("{words}/{proof}")} words={words.clone()} proof={proof.clone()} /> }
+        }
+        Route::Check => html! { <Check /> },
+        Route::SignIn => html! { <SignInPage /> },
+        Route::Passkeys => html! { <Private><Passkeys /></Private> },
+        Route::NotFound => html! { <NotFound /> },
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct PrivateProps {
+    children: Html,
+}
+
+/// Asks for a sign-in first if there isn't one, and then carries on to the page.
+#[component]
+fn Private(props: &PrivateProps) -> Html {
+    if use_session().me.is_some() {
+        props.children.clone()
+    } else {
+        html! { <SignIn /> }
+    }
+}
+
+fn brand() -> Html {
+    html! {
+        <AppBarBrand href={NavTarget::route(Route::Home)} logo={html! { <Icon icon={icons::STAMP} /> }}>{ "Escrow" }</AppBarBrand>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct BarProps {
+    current: Route,
+}
+
+#[component]
+fn Bar(props: &BarProps) -> Html {
+    let session = use_session();
+    if session.key_at_risk() {
+        return html! { <AppBar brand={brand()} /> };
+    }
+
+    let link = |route: Route, text: &'static str| {
+        let here = props.current == route;
+        html! {
+            <Link href={NavTarget::route(route)} variant={if here { LinkVariant::Default } else { LinkVariant::Subtle }}
+                attrs={if here { attrs! { "aria-current" => "page" } } else { Attrs::default() }}>{ text }</Link>
+        }
+    };
+    let sign_out = {
+        let set_me = session.set_me.clone();
+        Callback::from(move |()| {
+            let set_me = set_me.clone();
+            spawn_local(async move {
+                // If it fails they are still signed in, and the page goes on saying so.
+                if api::sign_out().await.is_ok() {
+                    set_me.emit(None);
+                }
+            });
+        })
+    };
+    let actions = if session.me.is_some() {
+        html! {
+            <UserMenu name="Your account" detail="Signed in with a passkey" on_sign_out={sign_out}>
+                <MenuItem icon={icons::KEY_ROUND} href={NavTarget::route(Route::Passkeys)}>{ "Passkeys" }</MenuItem>
+            </UserMenu>
+        }
+    } else {
+        html! { <Button size={Size::Small} href={NavTarget::route(Route::SignIn)}>{ "Sign in" }</Button> }
+    };
+    html! {
+        <AppBar brand={brand()} {actions}>
+            <Cluster gap={Space::Lg} nowrap=true>
+                if session.me.is_some() {
+                    { link(Route::Home, "My seals") }
+                    { link(Route::New, "New") }
+                }
+                { link(Route::Check, "Check") }
+            </Cluster>
+        </AppBar>
+    }
+}

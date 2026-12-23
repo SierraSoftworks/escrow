@@ -1,4 +1,4 @@
-//! The HTTP API.
+//! The HTTP API, and the web pages that use it.
 
 mod accounts;
 pub mod error;
@@ -7,6 +7,7 @@ mod extract;
 mod submission;
 #[cfg(test)]
 mod tests;
+mod ui;
 
 use std::net::{IpAddr, Ipv4Addr, TcpListener};
 use std::time::{Duration, Instant};
@@ -14,7 +15,7 @@ use std::time::{Duration, Instant};
 use actix_web::body::MessageBody;
 use actix_web::dev::{ServiceRequest, ServiceResponse};
 use actix_web::http::{Method, header};
-use actix_web::middleware::{DefaultHeaders, Next, from_fn};
+use actix_web::middleware::{Compress, DefaultHeaders, Next, from_fn};
 use actix_web::{HttpRequest, HttpResponse, HttpServer, web};
 use escrow_api::{ProblemCode, ServerInfo};
 use human_errors::{Error, ResultExt, user};
@@ -205,6 +206,18 @@ fn routes(config: &mut web::ServiceConfig, app: web::Data<App>) {
                 .default_service(web::to(|| async {
                     Err::<HttpResponse, _>(Failure::not_found("There is nothing here."))
                 })),
+        )
+        .service(
+            web::scope("")
+                .wrap(Compress::default())
+                .wrap(
+                    DefaultHeaders::new()
+                        .add((header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
+                        .add((header::REFERRER_POLICY, "no-referrer"))
+                        .add(("cross-origin-opener-policy", "same-origin")),
+                )
+                .route("/robots.txt", web::get().to(ui::robots))
+                .default_service(web::get().to(ui::serve)),
         );
 }
 

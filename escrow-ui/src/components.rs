@@ -1,0 +1,287 @@
+//! Pieces that several pages use.
+
+use std::future::Future;
+use std::ops::Deref;
+use std::rc::Rc;
+
+use escrow_api::Problem;
+use escrow_proof::{Detail, KeyFile, Proof, Salt, SealArt, Words};
+use wasm_bindgen_futures::spawn_local;
+use yew::prelude::*;
+use yewi::prelude::*;
+
+use crate::app::Route;
+use crate::browser::{origin, save};
+
+/// Something from the server that pages pass around. Two are the same only if they came from the
+/// same answer.
+#[derive(Debug)]
+pub struct Shared<T>(Rc<T>);
+
+impl<T> Shared<T> {
+    pub fn new(value: T) -> Self {
+        Self(Rc::new(value))
+    }
+}
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<T> PartialEq for Shared<T> {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl<T> Deref for Shared<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+#[derive(Debug)]
+pub enum Load<T> {
+    Loading,
+    Done(Shared<T>),
+    Failed(Problem),
+}
+
+// Deriving these would ask the same of `T`, which `Shared` doesn't need.
+impl<T> Clone for Load<T> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Loading => Self::Loading,
+            Self::Done(value) => Self::Done(value.clone()),
+            Self::Failed(problem) => Self::Failed(problem.clone()),
+        }
+    }
+}
+
+impl<T> PartialEq for Load<T> {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Loading, Self::Loading) => true,
+            (Self::Done(a), Self::Done(b)) => a == b,
+            (Self::Failed(a), Self::Failed(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+pub struct Loader<T> {
+    pub state: Load<T>,
+    pub reload: Callback<()>,
+}
+
+/// Fetches something when the page opens, and again when `key` changes or on `reload`.
+#[hook]
+pub fn use_load<K, T, F, R>(key: K, fetch: F) -> Loader<T>
+where
+    K: Clone + PartialEq + 'static,
+    T: 'static,
+    F: Fn(K) -> R + 'static,
+    R: Future<Output = Result<T, Problem>> + 'static,
+{
+    let state = use_state(|| Load::Loading);
+    let attempt = use_state(|| 0_u32);
+    {
+        let state = state.clone();
+        use_effect_with((key, *attempt), move |(key, _)| {
+            let current = Rc::new(std::cell::Cell::new(true));
+            state.set(Load::Loading);
+            let answer = fetch(key.clone());
+            {
+                let current = current.clone();
+                spawn_local(async move {
+                    let answer = answer.await;
+                    if current.get() {
+                        state.set(match answer {
+                            Ok(value) => Load::Done(Shared::new(value)),
+                            Err(problem) => Load::Failed(problem),
+                        });
+                    }
+                });
+            }
+            move || current.set(false)
+        });
+    }
+    Loader {
+        state: (*state).clone(),
+        reload: Callback::from(move |()| attempt.set(attempt.wrapping_add(1))),
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct SealProps {
+    pub proof: Option<Proof>,
+    #[prop_or_default]
+    pub big: bool,
+}
+
+/// The coloured picture of a proof.
+#[component]
+pub fn Seal(props: &SealProps) -> Html {
+    let class = classes!("seal", props.big.then_some("seal--big"));
+    let Some(proof) = &props.proof else {
+        return html! { <span class={classes!(class, "seal--empty")} aria-hidden="true"></span> };
+    };
+    let art = SealArt::new(proof);
+    let detail = if props.big {
+        Detail::Full
+    } else {
+        Detail::Small
+    };
+    // The picture is drawn entirely by us, and has nothing in it that anybody typed.
+    let svg = Html::from_html_unchecked(art.to_svg(detail).into());
+    html! {
+        <span {class} role="img" aria-label={format!("The seal's picture: {}", art.describe())}>{ svg }</span>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct SealNameProps {
+    pub proof: Option<Proof>,
+    /// Shown while there is no proof.
+    #[prop_or_default]
+    pub waiting: AttrValue,
+}
+
+/// A seal's picture beside its six words.
+#[component]
+pub fn SealName(props: &SealNameProps) -> Html {
+    html! {
+        <div class="named">
+            <Seal big=true proof={props.proof} />
+            if let Some(proof) = &props.proof {
+                <div class="words">{ proof.words().spaced() }</div>
+            } else {
+                <div class="words words--empty">{ props.waiting.clone() }</div>
+            }
+        </div>
+    }
+}
+
+pub fn short_link(words: Words) -> String {
+    format!("{}/p/{words}", origin())
+}
+
+pub fn full_link(proof: &Proof) -> String {
+    format!("{}/{}", short_link(proof.words()), proof.to_hex())
+}
+
+pub fn message(words: Words) -> String {
+    format!(
+        "I've sealed something and will show you later. This link proves I haven't changed it: {}",
+        short_link(words)
+    )
+}
+
+pub fn save_key_file(proof: Proof, salt: &Salt, name: Option<String>) -> bool {
+    let key = KeyFile {
+        proof,
+        salt: salt.clone(),
+        name,
+    };
+    let file = format!("{}.escrow-key.json", proof.words());
+    save(&file, key.to_json().as_bytes())
+}
+
+#[derive(Properties, PartialEq)]
+pub struct TechnicalProps {
+    #[prop_or_default]
+    pub children: Html,
+    pub proof: Option<Proof>,
+    /// The salt in hex, for whoever may see it.
+    #[prop_or_default]
+    pub salt: Option<AttrValue>,
+    #[prop_or_default]
+    pub link: bool,
+    /// The file to use in a command that checks the seal without this site.
+    #[prop_or_default]
+    pub command_for: Option<AttrValue>,
+}
+
+/// For people who want to know how it works or to check it in another way.
+#[component]
+pub fn Technical(props: &TechnicalProps) -> Html {
+    let copy = |value: String| {
+        html! { <span class="hex"><Copyable mono=true {value} /></span> }
+    };
+    let command = props.salt.as_ref().zip(props.command_for.as_ref());
+    html! {
+        <Panel title="Technical details" collapsible=true collapsed=true class="no-print">
+            <Stack>
+                <DescriptionList>
+                    if let Some(proof) = &props.proof {
+                        <DescriptionItem term="Proof" wide=true>{ copy(proof.to_string()) }</DescriptionItem>
+                        if props.link {
+                            <DescriptionItem term="Full link" wide=true>{ copy(full_link(proof)) }</DescriptionItem>
+                        }
+                    }
+                    if let Some(salt) = &props.salt {
+                        <DescriptionItem term="Salt" wide=true>{ copy(salt.to_string()) }</DescriptionItem>
+                    }
+                    { props.children.clone() }
+                </DescriptionList>
+                if let Some((salt, file)) = command {
+                    <Field label="Check it without this site" hint={format!("Save the original as {file} first. The result should be the same as the proof, without the “v1-”.")}>
+                        <Copyable variant={CopyableVariant::Field} mono=true
+                            value={format!("openssl dgst -sha256 -mac HMAC -macopt hexkey:{salt} {file}")} />
+                    </Field>
+                }
+            </Stack>
+        </Panel>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct ProblemProps {
+    pub problem: Option<Problem>,
+}
+
+#[component]
+pub fn ProblemAlert(props: &ProblemProps) -> Html {
+    html! {
+        if let Some(problem) = &props.problem {
+            <Alert tone={Tone::Danger} title="That didn't work">{ problem.message.clone() }</Alert>
+        }
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct PageProps {
+    #[prop_or_default]
+    pub children: Html,
+    /// For the browser's tab.
+    pub title: AttrValue,
+    #[prop_or_default]
+    pub narrow: bool,
+}
+
+#[component]
+pub fn Page(props: &PageProps) -> Html {
+    use_effect_with(props.title.clone(), |title| {
+        crate::browser::set_title(title)
+    });
+    html! {
+        <div class={classes!(props.narrow.then_some("narrow"))}>
+            <Stack gap={Space::Xl}>{ props.children.clone() }</Stack>
+        </div>
+    }
+}
+
+#[component]
+pub fn NotFound() -> Html {
+    html! {
+        <Page title="Not found" narrow=true>
+            <EmptyState title="There's nothing here" icon={icons::SEARCH} actions={html! {
+                <Button href={NavTarget::route(Route::Check)}>{ "Check something" }</Button>
+            }}>{ "Check that you copied the whole link." }</EmptyState>
+        </Page>
+    }
+}

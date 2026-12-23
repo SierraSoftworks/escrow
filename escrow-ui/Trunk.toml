@@ -1,0 +1,21 @@
+# `trunk serve` rebuilds as you edit, and passes API requests to a server started with
+# `escrow serve`. `trunk build --release` writes `dist/`, which the server embeds.
+
+[build]
+target = "index.html"
+dist = "dist"
+
+[watch]
+watch = ["src", "styles.scss", "index.html", "logo.svg"]
+
+# `build.rs` writes the fonts, which is after Trunk looks for assets, so they are copied at the end.
+[[hooks]]
+stage = "post_build"
+command = "sh"
+command_arguments = ["-c", "cp -R fonts \"$TRUNK_STAGING_DIR/fonts\""]
+
+[serve]
+port = 8081
+
+[[proxy]]
+backend = "http://localhost:8080/api/v1"

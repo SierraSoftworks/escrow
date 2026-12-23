@@ -13,6 +13,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  TRUNK_VERSION: "0.21.14"
+  # Of trunk-x86_64-unknown-linux-gnu.tar.gz. Change it along with the version.
+  TRUNK_SHA256: "f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b"
+
 jobs:
   lint:
     name: Lint
@@ -56,3 +61,64 @@ jobs:
         run: cargo test --locked --workspace -- --include-ignored
       - name: Build the shared crates for the browser
         run: cargo build --locked -p escrow-proof -p escrow-api --target wasm32-unknown-unknown
+
+  ui:
+    name: Web pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: |
+            . -> target
+            escrow-ui -> target
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Install Trunk
+        run: |
+          curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error \
+            --retry 5 --retry-all-errors --output "$RUNNER_TEMP/trunk.tar.gz" \
+            "https://github.com/trunk-rs/trunk/releases/download/v${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${TRUNK_SHA256}  $RUNNER_TEMP/trunk.tar.gz" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/trunk"
+          tar -xzf "$RUNNER_TEMP/trunk.tar.gz" -C "$RUNNER_TEMP/trunk" trunk
+          echo "$RUNNER_TEMP/trunk" >> "$GITHUB_PATH"
+
+      - name: cargo fmt --check
+        working-directory: escrow-ui
+        run: cargo fmt --all --check
+      - name: cargo clippy
+        working-directory: escrow-ui
+        run: cargo clippy --locked --all-targets --target wasm32-unknown-unknown -- -D warnings
+      - name: cargo test
+        working-directory: escrow-ui
+        run: cargo test --locked
+      - name: trunk build
+        working-directory: escrow-ui
+        run: trunk build --release --locked
+
+      - name: Build the server with the pages in it
+        run: cargo build --locked
+      - name: Install the browser tests
+        working-directory: e2e
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Test the pages in a browser
+        working-directory: e2e
+        run: npm run typecheck && npm test
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: browser-test-results
+          path: e2e/test-results
+          retention-days: 7

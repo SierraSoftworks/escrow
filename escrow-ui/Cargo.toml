@@ -1,0 +1,78 @@
+[package]
+name = "escrow-ui"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+authors = ["Sierra Softworks"]
+repository = "https://github.com/SierraSoftworks/escrow"
+homepage = "https://github.com/SierraSoftworks/escrow"
+publish = false
+description = "Escrow's web pages, built with Trunk and embedded in the server."
+
+# This only builds for the browser, so it has its own lockfile and stays out of the workspace.
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[dependencies]
+escrow-api = { path = "../escrow-api" }
+escrow-proof = { path = "../escrow-proof" }
+
+base64 = "0.23.1"
+console_error_panic_hook = "0.1"
+gloo-net = { version = "0.8", default-features = false, features = ["http", "json"] }
+gloo-timers = { version = "0.4", features = ["futures"] }
+jiff = { version = "1.0.1", default-features = false, features = ["std", "serde"] }
+js-sys = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+yew = { version = "0.23", features = ["csr"] }
+yew-router = "0.20"
+yewi = { version = "0.3.0", features = ["csr", "router"] }
+
+[dependencies.web-sys]
+version = "0.3"
+features = [
+    "AuthenticatorAssertionResponse",
+    "AuthenticatorAttestationResponse",
+    "AuthenticatorResponse",
+    "Blob",
+    "BlobPropertyBag",
+    "CanvasRenderingContext2d",
+    "Credential",
+    "CredentialCreationOptions",
+    "CredentialRequestOptions",
+    "CredentialsContainer",
+    "Document",
+    "File",
+    "FormData",
+    "HtmlAnchorElement",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "HtmlImageElement",
+    "Location",
+    "Navigator",
+    "PublicKeyCredential",
+    "PublicKeyCredentialCreationOptions",
+    "PublicKeyCredentialRequestOptions",
+    "Url",
+    "Window",
+]
+
+[dev-dependencies]
+rstest = "0.28.0"
+
+[build-dependencies]
+yewi-fonts = "0.3"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

@@ -1,0 +1,17 @@
+{
+  "name": "escrow-e2e",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Drives Escrow's web pages in a browser, against a real server.",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "install-browsers": "playwright install chromium",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2"
+  }
+}

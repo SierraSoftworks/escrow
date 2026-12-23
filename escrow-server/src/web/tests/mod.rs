@@ -322,3 +322,20 @@ async fn lookups_are_rate_limited_by_the_address_a_trusted_proxy_saw() {
     assert_eq!(reply.problem(), ProblemCode::TooManyRequests);
     assert!(reply.headers.contains_key("retry-after"));
 }
+
+#[actix_web::test]
+async fn the_pages_answer_every_address_but_not_missing_files() {
+    let site = Site::new().await;
+    let get = async |path: &str| (site.handler)(test::TestRequest::with_uri(path)).await;
+    for path in ["/", "/p/one-two-three-four-five-six", "/check"] {
+        let reply = get(path).await;
+        assert_eq!(reply.status, StatusCode::OK, "{path}");
+        assert!(reply.text().starts_with("<!"), "{path}");
+        let policy = reply.headers.get("content-security-policy").unwrap();
+        assert!(policy.to_str().unwrap().contains("connect-src 'self'"));
+    }
+    assert_eq!(get("/missing.js").await.status, StatusCode::NOT_FOUND);
+    assert!(get("/robots.txt").await.text().contains("Disallow: /"));
+    // A mistyped API address is still answered as one.
+    assert_eq!(get("/api/v1/nope").await.problem(), ProblemCode::NotFound);
+}

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex" />
+    <title>Escrow</title>
+    <link data-trunk rel="copy-file" href="logo.svg" />
+    <link rel="icon" href="/logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/fonts/fonts.css" />
+    <!-- Use the chosen theme before anything is drawn (this is yewi::THEME_SCRIPT). -->
+    <script>
+      (function(){try{var t=localStorage.getItem("yewi-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}})()
+    </script>
+    <link data-trunk rel="scss" href="styles.scss" />
+    <link data-trunk rel="rust" data-bin="escrow-ui" data-wasm-opt="z" />
+  </head>
+  <body>
+    <noscript>Escrow needs JavaScript, because seals are made and checked on your own device.</noscript>
+  </body>
+</html>
