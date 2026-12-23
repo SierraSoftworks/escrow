@@ -8,4 +8,11 @@ ignore = [
     # `crypto-bigint` 0.5, through webauthn_rp: a timing leak with secret numbers. Again, we only
     # check signatures. It needs webauthn_rp to move to p256 0.14.
     "RUSTSEC-2026-0387",
+    # `cookie` 0.16, through actix-web: encrypted "private" cookies can repeat a nonce in a program
+    # that forks. We don't fork, and that feature isn't compiled in. It needs actix-web to move to
+    # cookie 0.18.
+    "RUSTSEC-2026-0594",
+    # `curve25519-dalek` 4, through webauthn_rp: wrong results from its AVX-512 code, which only
+    # nightly Rust compiles. We build with stable. It needs webauthn_rp to move to version 5.
+    "RUSTSEC-2026-0620",
 ]
