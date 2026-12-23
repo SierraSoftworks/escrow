@@ -114,8 +114,6 @@ jobs:
         include:
           - { os: linux, arch: amd64, run_on: ubuntu-latest, target: x86_64-unknown-linux-musl, extension: "" }
           - { os: linux, arch: arm64, run_on: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, extension: "" }
-          - { os: darwin, arch: amd64, run_on: macos-latest, target: x86_64-apple-darwin, extension: "" }
-          - { os: darwin, arch: arm64, run_on: macos-latest, target: aarch64-apple-darwin, extension: "" }
           - { os: windows, arch: amd64, run_on: windows-latest, target: x86_64-pc-windows-msvc, extension: ".exe" }
     defaults:
       run:
@@ -258,8 +256,6 @@ jobs:
           files: |
             dist/escrow-linux-amd64
             dist/escrow-linux-arm64
-            dist/escrow-darwin-amd64
-            dist/escrow-darwin-arm64
             dist/escrow-windows-amd64.exe
       - run: echo "Published [${{ steps.release.outputs.tag }}](${{ steps.release.outputs.url }})" >> "$GITHUB_STEP_SUMMARY"
 

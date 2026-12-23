@@ -11,11 +11,11 @@ sealed.
 
 ## Installing
 
-Download the program for your computer from the
+Download the program for Linux or Windows from the
 [releases page](https://github.com/SierraSoftworks/escrow/releases). The server is also published as
 an image, `ghcr.io/sierrasoftworks/escrow`.
 
-To build it yourself, you need a stable [Rust toolchain](https://rustup.rs) and
+On a Mac, or to build it yourself, you need a stable [Rust toolchain](https://rustup.rs) and
 [Trunk](https://trunkrs.dev). The web pages are built first, because they are embedded in the program:
 
 ```sh
