@@ -24,6 +24,7 @@ escrow-proof = { path = "escrow-proof" }
 actix-multipart = { version = "0.8.2", default-features = false }
 actix-web = { version = "4.20.0", default-features = false, features = ["macros", "cookies", "compress-gzip"] }
 # The same one that telemetry uses, so it brings in nothing new.
+resvg = { version = "0.51.0", default-features = false, features = ["fontdb"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
 futures-util = { version = "0.3", default-features = false, features = ["std", "async-await-macro"] }
 tokio = { version = "1.53.1", features = ["rt", "macros", "signal", "sync", "time"] }

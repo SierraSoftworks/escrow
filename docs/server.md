@@ -128,6 +128,16 @@ An account can have any number of passkeys and links, but the last one that work
 Removing someone at the provider stops them signing in that way again. It doesn't end a session that
 they already have, which can last 30 days, and doesn't affect their passkeys.
 
+### Link previews
+
+`/p/{words}` and `/p/{words}/{proof}` have Open Graph tags with the seal's title, its words, the day
+it was sealed (in UTC) and the address of a picture, `/preview/{words}.png`. They don't say whether it
+has been opened, because apps keep previews and wouldn't notice the change. Links that match no seal
+have no tags.
+
+`robots.txt` allows only these pages and pictures, because some apps won't preview a page that is off
+limits to them. Both say `noindex`, so that search engines still leave them out.
+
 ### Limits
 
 `[limits]` sets how much each account can store, how much everyone can store together, and how many

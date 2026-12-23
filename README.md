@@ -88,6 +88,9 @@ After that, `sign_ups` in the `[accounts]` section decides who else can have an 
 - `open` lets in anyone who can reach the server. Look at the storage limits in `[limits]` first.
 - `closed` lets in nobody.
 
+When someone pastes a link to a seal into a chat app, the app can show its title, picture and six
+words. The app fetches those from Escrow itself, so `base_url` has to be an address it can reach.
+
 To let people use single sign-on as well as passkeys, register Escrow with an OpenID Connect provider,
 using `<base_url>/sign-in/return` as the redirect address, and fill in the `[oidc]` section. It can
 have its own `sign_ups`, for example to let in everyone at your organisation. Anyone can link it to an

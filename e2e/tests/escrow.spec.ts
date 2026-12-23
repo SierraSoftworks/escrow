@@ -66,6 +66,15 @@ test("text is sealed, shared, checked and opened", async ({ browser }) => {
   const hmac = createHmac("sha256", Buffer.from(salt, "hex")).update(text).digest("hex");
   expect(proof).toBe(`v1-${hmac}`);
 
+  // What a chat app shows beside the link.
+  const page = await (await author.request.get(link)).text();
+  expect(page).toContain('property="og:title" content="Sealed: My prediction"');
+  expect(page).not.toContain("Northfield");
+  const image = page.match(/property="og:image" content="([^"]+)"/)![1];
+  const preview = await author.request.get(image);
+  expect(preview.headers()["content-type"]).toBe("image/png");
+  expect((await preview.body()).subarray(1, 4).toString()).toBe("PNG");
+
   const friend = await visitor(browser);
   const friendProblems = watch(friend);
   await friend.goto(link);

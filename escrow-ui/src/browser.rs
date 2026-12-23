@@ -1,6 +1,6 @@
 //! Small jobs that only the browser can do.
 
-use escrow_proof::{Detail, Proof, SealArt};
+use escrow_proof::{Card, Proof};
 use jiff::Timestamp;
 use js_sys::{Array, Date, Object, Promise, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
@@ -105,27 +105,9 @@ pub fn save_blob(name: &str, blob: &Blob) -> bool {
 
 /// Draws a seal and its words as a PNG, to send or print.
 pub async fn picture(proof: Proof) -> Option<Blob> {
-    const WIDTH: u32 = 1200;
-    const HEIGHT: u32 = 630;
-    let words = proof.words().as_words();
-    let art = SealArt::new(&proof).to_svg(Detail::Full).replacen(
-        "<svg ",
-        r#"<svg x="80" y="115" width="400" height="400" "#,
-        1,
-    );
-    let line = |y: u32, words: &[&str]| {
-        format!(
-            r##"<text x="550" y="{y}" font-size="62" fill="#2a0719">{}</text>"##,
-            words.join(" ")
-        )
-    };
-    let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}"><rect width="{WIDTH}" height="{HEIGHT}" fill="#fff"/>{art}<g font-family="Montserrat, Helvetica, Arial, sans-serif" font-weight="500">{}{}{}<text x="550" y="500" font-size="28" fill="#74204b">{}</text></g></svg>"##,
-        line(210, &words[..2]),
-        line(300, &words[2..4]),
-        line(390, &words[4..]),
-        escape(&origin().replace("https://", "").replace("http://", "")),
-    );
+    let origin = origin();
+    let site = origin.split_once("://").map_or("", |(_, site)| site);
+    let svg = Card { proof, site }.to_svg();
 
     let url = Url::create_object_url_with_blob(&blob(svg.as_bytes(), "image/svg+xml")?).ok()?;
     let image = HtmlImageElement::new().ok()?;
@@ -140,8 +122,8 @@ pub async fn picture(proof: Proof) -> Option<Blob> {
         .ok()?
         .dyn_into()
         .ok()?;
-    canvas.set_width(WIDTH);
-    canvas.set_height(HEIGHT);
+    canvas.set_width(Card::WIDTH);
+    canvas.set_height(Card::HEIGHT);
     let context: CanvasRenderingContext2d = canvas.get_context("2d").ok()??.dyn_into().ok()?;
     context
         .draw_image_with_html_image_element(&image, 0.0, 0.0)
@@ -150,10 +132,6 @@ pub async fn picture(proof: Proof) -> Option<Blob> {
         let _ = canvas.to_blob(&resolve);
     });
     JsFuture::from(done).await.ok()?.dyn_into().ok()
-}
-
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;")
 }
 
 #[cfg(test)]
