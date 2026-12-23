@@ -17,19 +17,29 @@ pub struct Args {
     /// `.escrow-key.json`.
     #[arg(long, short, value_name = "FILE")]
     key_file: Option<PathBuf>,
+
+    /// Seal it without a key file, so that the original alone is enough to check it.
+    ///
+    /// Anyone who guesses the content can then tell that they are right, so don't use this for
+    /// anything secret that is short or predictable.
+    #[arg(long, conflicts_with = "key_file")]
+    no_key_file: bool,
 }
 
 impl Args {
     pub fn run(self) -> Result<ExitCode, Error> {
-        let key_path = self.key_path()?;
-
-        let salt = Salt::generate().map_err(|error| {
-            wrap_system(
-                error,
-                "We couldn't make a secure seal.",
-                &["Try again, and report this if it keeps happening."],
-            )
-        })?;
+        let (key_path, salt) = if self.no_key_file {
+            (None, Salt::NONE)
+        } else {
+            let salt = Salt::generate().map_err(|error| {
+                wrap_system(
+                    error,
+                    "We couldn't make a secure seal.",
+                    &["Try again, and report this if it keeps happening."],
+                )
+            })?;
+            (Some(self.key_path()?), salt)
+        };
 
         let sealed = input::hash(&self.file, &salt)?;
         if sealed.length == 0 {
@@ -42,23 +52,32 @@ impl Args {
             ));
         }
 
-        let key = KeyFile {
-            proof: sealed.proof,
-            salt,
-            name: (!input::is_stdin(&self.file))
-                .then(|| self.file.file_name())
-                .flatten()
-                .map(|name| name.to_string_lossy().into_owned()),
-        };
-
-        // Saved before anything is shown: a proof nobody can open is worthless.
-        save(&key_path, key.to_json().as_bytes())?;
+        if let Some(key_path) = &key_path {
+            let key = KeyFile {
+                proof: sealed.proof,
+                salt,
+                name: (!input::is_stdin(&self.file))
+                    .then(|| self.file.file_name())
+                    .flatten()
+                    .map(|name| name.to_string_lossy().into_owned()),
+            };
+            // Saved before anything is shown: a proof nobody can open is worthless.
+            save(key_path, key.to_json().as_bytes())?;
+        }
 
         println!("Sealed {}.", input::describe(&self.file));
         println!();
         println!("  Words    {}", sealed.proof.words().spaced());
         println!("  Picture  {}", SealArt::new(&sealed.proof).describe());
         println!("  Proof    {}", sealed.proof);
+        let Some(key_path) = key_path else {
+            println!();
+            println!(
+                "Share the proof now. Anyone who guesses the original can tell they're right."
+            );
+            println!("Keep an exact copy of the original, and share it to open the seal.");
+            return Ok(ExitCode::SUCCESS);
+        };
         println!("  Key file {}", key_path.display());
         println!();
         println!("Share the proof now. It gives nothing away.");

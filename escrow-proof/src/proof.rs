@@ -178,6 +178,14 @@ mod tests {
     }
     const PINNED: &str = "v1-1fe01ec6a0176b3e0d4ca5a6660e9a85ed15378f39eed65781976dfd729a74b3";
 
+    /// So that any HMAC tool can check one, whether or not it accepts an empty key.
+    #[test]
+    fn no_salt_is_the_same_as_an_empty_key() {
+        let mut keyless = Prover(Hmac::new_from_slice(b"").unwrap());
+        keyless.update(b"Hello");
+        assert_eq!(keyless.finish(), prove(&Salt::NONE, b"Hello"));
+    }
+
     #[rstest]
     #[case("")]
     #[case("v1-")]

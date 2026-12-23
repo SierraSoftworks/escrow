@@ -56,9 +56,17 @@ pub fn Check() -> Html {
 
     let typed_salt = salt_text.trim().parse::<Salt>().ok();
     let salt = typed_salt.clone().or_else(|| {
-        let opening = record?.opening.as_ref()?;
-        salt_text.trim().is_empty().then(|| opening.salt.clone())
+        let record = record?;
+        let public = match &record.opening {
+            Some(opening) => opening.salt.clone(),
+            None if record.guessable => Salt::NONE,
+            None => return None,
+        };
+        salt_text.trim().is_empty().then_some(public)
     });
+    // It may have been sealed without one, somewhere that this site doesn't know about.
+    let assumed = salt.is_none() && salt_text.trim().is_empty();
+    let salt = salt.or_else(|| assumed.then_some(Salt::NONE));
     let made = use_proof(&draft, salt.as_ref());
 
     let on_key = {
@@ -112,18 +120,23 @@ pub fn Check() -> Html {
         (Ok(_), Load::Done(_), None) => html! {
             <Alert tone={Tone::Warn} title="We can't find that seal">{ "Check the six words, or paste the whole link." }</Alert>
         },
+        (Ok(_), Load::Loading, Some(_)) if assumed => {
+            html! { <Loading label="Looking for the seal" /> }
+        }
         (Ok(_), _, Some(sealed)) => match (&salt, &made) {
-            (None, _) if !salt_text.trim().is_empty() => html! {
+            (None, _) => html! {
                 <Alert tone={Tone::Warn} title="We can't read that salt">{ "It should be 64 letters and numbers. It's easier to use the key file." }</Alert>
             },
-            (None, _) if matches!(found.state, Load::Loading) => {
-                html! { <Loading label="Looking for the seal" /> }
+            (Some(salt), made)
+                if assumed
+                    && !matches!(made, Proving::Done(made) if judge(&sealed, salt, made, draft.typed()) != Verdict::Different) =>
+            {
+                html! {
+                    <Alert tone={Tone::Info} title="You need the key file too">
+                        { "This seal isn't open, so the original isn't enough to check it. Ask whoever sent it for the key file, or wait until they open the seal." }
+                    </Alert>
+                }
             }
-            (None, _) => html! {
-                <Alert tone={Tone::Info} title="You need the key file too">
-                    { "This seal isn't open, so the original isn't enough to check it. Ask whoever sent it for the key file, or wait until they open the seal." }
-                </Alert>
-            },
             (_, Proving::Idle) => html! {
                 <Alert tone={Tone::Info} title="Now add what they gave you">{ "Paste the text exactly as you got it, or choose the file." }</Alert>
             },

@@ -1,7 +1,8 @@
 //! Sealing, releasing and reading escrows.
 //!
 //! Nothing here answers "does this match?" about an escrow that is still sealed. Whoever asked
-//! could guess until the answer was yes, and the secret salt would have protected nothing.
+//! could guess until the answer was yes, and the secret salt would have protected nothing. The
+//! exception is a seal whose author chose to have no salt, which anybody can check for themselves.
 
 use actix_web::http::StatusCode;
 use actix_web::http::header::{
@@ -79,16 +80,31 @@ async fn seal(
         proof,
         label,
         custody,
+        guessable,
         salt,
         original,
     } = submission.details.clone();
     let label = valid_label(&label)?;
 
+    let salt = match (guessable, custody, salt) {
+        (true, Custody::Salt, _) | (true, _, Some(_)) => {
+            return Err(Failure::bad_request(
+                "You chose not to prevent guessing, so there is no salt to send or keep.",
+            ));
+        }
+        (true, Custody::Held, None) => Some(Salt::NONE),
+        (true, Custody::None, None) => None,
+        (false, _, salt) => {
+            refuse_no_salt(salt.as_ref())?;
+            salt
+        }
+    };
+
     let secrets = match (custody, salt, original) {
         (Custody::Held, Some(salt), Some(original)) => {
             // Checked again when it is stored, but this saves a long upload that can't succeed.
             if app.db.escrow(proof).await?.is_some() {
-                return Err(already_sealed());
+                return Err(already_sealed(guessable));
             }
             check_room(&app, &account, &request).await?;
             let (store, key) = new_key(&app)?;
@@ -139,6 +155,7 @@ async fn seal(
                 user_id: account.user.id,
                 label,
                 custody,
+                guessable,
                 secrets,
             },
             app.config.limits,
@@ -148,11 +165,15 @@ async fn seal(
         Registered::Yes(row) => {
             Ok(HttpResponse::Created().json(describe(&app, &row, Some(&account.user)).await?))
         }
-        Registered::AlreadySealed => Err(already_sealed()),
+        Registered::AlreadySealed => Err(already_sealed(guessable)),
         Registered::OverLimit(reached) => Err(over_limit(reached)),
         Registered::WordsTaken => Err(Failure::conflict(
             ProblemCode::WordsTaken,
-            "By a rare coincidence, another seal has the same six words. Seal it again to get different ones.",
+            if guessable {
+                "By a rare coincidence, another seal has the same six words. Prevent guessing to get different ones."
+            } else {
+                "By a rare coincidence, another seal has the same six words. Seal it again to get different ones."
+            },
         )),
     }
 }
@@ -257,6 +278,15 @@ async fn release(
     let mut submission = Submission::<Release>::read(&request, payload).await?;
     let Release { salt, original } = submission.details.clone();
     let proof = row.proof;
+
+    if row.guessable && salt.is_some() {
+        return Err(Failure::bad_request("This was sealed without a salt."));
+    }
+    refuse_no_salt(salt.as_ref())?;
+    let salt = match &row.salt {
+        None if row.guessable => Some(Salt::NONE),
+        _ => salt,
+    };
 
     let mut secrets = NewSecrets::default();
     let store = match store_of(&app, &row).await? {
@@ -377,6 +407,7 @@ async fn describe(app: &App, row: &StoredEscrow, viewer: Option<&User>) -> Resul
         proof: row.proof,
         label: row.label.clone(),
         custody: row.custody,
+        guessable: row.guessable,
         state: row.state,
         created_at: row.created_at,
         released_at: row.released_at,
@@ -505,11 +536,26 @@ fn over_limit(reached: Reached) -> Failure {
     Failure::conflict(ProblemCode::OverLimit, message)
 }
 
-fn already_sealed() -> Failure {
+fn already_sealed(guessable: bool) -> Failure {
     Failure::conflict(
         ProblemCode::AlreadySealed,
-        "This has already been sealed here.",
+        if guessable {
+            // Without a salt, everybody who seals the same thing gets the same proof.
+            "Exactly this has already been sealed here. Prevent guessing, or add something of your own, such as today's date."
+        } else {
+            "This has already been sealed here."
+        },
     )
+}
+
+/// Refuses a salt that protects nothing, on a seal that is supposed to be protected.
+fn refuse_no_salt(salt: Option<&Salt>) -> Result<(), Failure> {
+    if salt.is_some_and(Salt::is_none) {
+        return Err(Failure::bad_request(
+            "That salt is all zeros, so people could guess what was sealed. Use a random one.",
+        ));
+    }
+    Ok(())
 }
 
 fn nothing_here() -> Failure {

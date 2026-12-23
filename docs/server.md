@@ -4,8 +4,12 @@
 
 - **Nothing secret is shown before release.** Until then, only the author can see the salt, the
   original, or the original's name, kind and size. The title is public from the start.
+- **It says if a seal can be guessed.** An author can turn off "Prevent guessing", which leaves out
+  the salt. The page of that seal tells everyone so. The server still keeps the original to itself
+  until release.
 - **It never says whether something matches.** If the server compared guesses with a sealed proof, the
   secret salt would protect nothing. Checking happens on your own device, once the salt is released.
+  The exception is a seal with no salt, which can be made only once: a second try is refused.
 - **Authors are anonymous.** An account is a passkey, with no name or email. Public records never
   mention or link accounts. The server's operator can see which seals share an account.
 - **An invite doesn't say who used it.** The administrator sees that it was used, but not when or by
@@ -45,6 +49,9 @@ Nothing ever goes back to sealed.
 | `held` | The original and the salt | Nothing |
 | `salt` | The salt | Nothing, or the original |
 | `none` | Neither | The salt, or both |
+
+If `guessable` is true there is no salt, so it is never sent. `custody` is then `held` or `none`, and
+releasing a `none` one takes nothing, or the original.
 
 ## API
 

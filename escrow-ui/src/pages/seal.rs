@@ -123,7 +123,8 @@ fn Detail(props: &DetailProps) -> Html {
     let contents = use_contents(Some(proof), opening);
 
     let has_original = opening.is_some_and(|opening| opening.original.is_some());
-    let needs_key = escrow.custody == Custody::None;
+    let guessable = escrow.guessable;
+    let needs_key = escrow.custody == Custody::None && !guessable;
     let sealed = escrow.state == State::Sealed;
 
     let ask = |what: Asking| {
@@ -141,6 +142,7 @@ fn Detail(props: &DetailProps) -> Html {
         let (asking, busy, failed) = (asking.clone(), busy.clone(), failed.clone());
         let (key, draft, on_change) = (key.clone(), draft.clone(), props.on_change.clone());
         let known_salt = opening.map(|opening| opening.salt.clone());
+        let escrow = Shared::new(escrow.clone());
         let limit = session.info.max_content;
         let set_me = session.set_me.clone();
         Callback::from(move |()| {
@@ -148,12 +150,12 @@ fn Detail(props: &DetailProps) -> Html {
             let (asking, busy, failed) = (asking.clone(), busy.clone(), failed.clone());
             let (on_change, set_me) = (on_change.clone(), set_me.clone());
             let (key, draft) = ((*key).clone(), (*draft).clone());
-            let known_salt = known_salt.clone();
+            let (known_salt, escrow) = (known_salt.clone(), escrow.clone());
             busy.set(true);
             failed.set(None);
             spawn_local(async move {
                 let result = match what {
-                    Asking::Open => open(proof, known_salt, key, &draft, limit).await,
+                    Asking::Open => open(&escrow, known_salt, key, &draft, limit).await,
                     Asking::Withdraw => api::withdraw(proof).await,
                     Asking::Erase => api::erase(proof).await,
                 };
@@ -228,6 +230,9 @@ fn Detail(props: &DetailProps) -> Html {
                 State::Sealed if needs_key => {
                     "You're keeping the original and the key file. You'll need both when you open the seal."
                 }
+                State::Sealed if guessable => {
+                    "You're keeping the original. Escrow doesn't have it, so look after an exact copy."
+                }
                 State::Sealed => {
                     "You're keeping the original. Escrow has the key, and publishes it when you open the seal."
                 }
@@ -247,7 +252,7 @@ fn Detail(props: &DetailProps) -> Html {
             },
         },
     };
-    let save_key = opening.map(|opening| {
+    let save_key = opening.filter(|_| !guessable).map(|opening| {
         let salt = opening.salt.clone();
         let name = opening
             .original
@@ -306,7 +311,11 @@ fn Detail(props: &DetailProps) -> Html {
                     if has_original {
                         <Text tag={TextTag::P}>{ "Anyone with your link will be able to read what you sealed, and may keep a copy." }</Text>
                     } else {
-                        <Text tag={TextTag::P}>{ "Anyone with your link will be able to check the original against your seal." }</Text>
+                        <Text tag={TextTag::P}>{ if guessable {
+                            "Anyone who has the original can already check it. Add it here, and everyone with your link will be able to read it."
+                        } else {
+                            "Anyone with your link will be able to check the original against your seal."
+                        } }</Text>
                         if needs_key {
                             <FileDrop size={Size::Small} on_files={on_key}
                                 label={if key.is_some() { "Key file added" } else { "Add your key file" }}
@@ -315,7 +324,7 @@ fn Detail(props: &DetailProps) -> Html {
                                 <Alert tone={Tone::Danger}>{ problem.clone() }</Alert>
                             }
                         }
-                        <Panel title="Show the original here too (optional)" collapsible=true collapsed=true>
+                        <Panel title="Show the original here too (optional)" collapsible=true collapsed={!guessable}>
                             <OriginalInput text_label="The original, exactly as you sealed it" draft={(*draft).clone()}
                                 hint="Without it, you have to send people the original yourself."
                                 file_hint={format!("Up to {}.", describe_size(session.info.max_content))}
@@ -344,14 +353,16 @@ fn Detail(props: &DetailProps) -> Html {
 
 /// Opens the seal, after checking here that everything the author brought belongs to it.
 async fn open(
-    proof: escrow_proof::Proof,
+    escrow: &Escrow,
     known_salt: Option<Salt>,
     key: Option<Shared<KeyFile>>,
     draft: &Draft,
     limit: u64,
 ) -> Result<Escrow, Problem> {
+    let proof = escrow.proof;
     let brought = key.map(|key| key.salt.clone());
-    let salt = known_salt.as_ref().or(brought.as_ref());
+    let none = escrow.guessable.then_some(Salt::NONE);
+    let salt = known_salt.as_ref().or(none.as_ref()).or(brought.as_ref());
     let salt = salt.ok_or_else(|| problem("Add your key file first."))?;
 
     let original = if draft.is_empty() {
@@ -376,7 +387,7 @@ async fn open(
         Some(blob.ok_or_else(|| problem("Your browser couldn't prepare the original."))?)
     };
     let release = Release {
-        salt: if known_salt.is_some() {
+        salt: if known_salt.is_some() || escrow.guessable {
             None
         } else {
             brought.clone()

@@ -18,6 +18,7 @@ pub struct StoredEscrow {
     pub user_id: Option<UserId>,
     pub label: String,
     pub custody: Custody,
+    pub guessable: bool,
     pub state: State,
     /// The key that everything below is sealed with.
     pub key_id: Option<KeyId>,
@@ -40,6 +41,7 @@ pub struct NewStoredEscrow {
     pub user_id: UserId,
     pub label: String,
     pub custody: Custody,
+    pub guessable: bool,
     pub secrets: NewSecrets,
 }
 
@@ -77,7 +79,7 @@ pub enum Ending {
 }
 
 const COLUMNS: &str = "proof, user_id, label, custody, state, sealed_salt, sealed_key, \
-                       sealed_original, created_at, released_at, ended_at, key_id";
+                       sealed_original, created_at, released_at, ended_at, key_id, guessable";
 
 impl StoredEscrow {
     fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
@@ -88,6 +90,7 @@ impl StoredEscrow {
             user_id: row.get::<_, Option<i64>>(1)?.map(UserId::from_row),
             label: row.get(2)?,
             custody: row.get::<_, Name<Custody>>(3)?.0,
+            guessable: row.get(12)?,
             state: row.get::<_, Name<State>>(4)?.0,
             key_id: row.get(11)?,
             salt: row.get::<_, Option<SealedColumn>>(5)?.map(|s| s.0),
@@ -130,8 +133,8 @@ impl Database {
                 }
                 tx.execute(
                     "INSERT INTO escrows (proof, user_id, words, label, custody, state, \
-                 sealed_salt, sealed_key, sealed_original, created_at, key_id, stored_bytes) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                 sealed_salt, sealed_key, sealed_original, created_at, key_id, stored_bytes, guessable) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                     params![
                         new.proof.as_bytes(),
                         new.user_id.get(),
@@ -145,6 +148,7 @@ impl Database {
                         Stamp::now(),
                         key_id,
                         size as i64,
+                        new.guessable,
                     ],
                 )?;
                 insert_segments(tx, &new.proof, segments)?;

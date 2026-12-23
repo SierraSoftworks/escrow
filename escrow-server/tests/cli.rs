@@ -95,6 +95,28 @@ fn a_changed_file_does_not() {
 }
 
 #[test]
+fn without_a_key_file_the_original_is_enough() {
+    let dir = tempfile::tempdir().unwrap();
+    let seal = |content: &[u8]| {
+        let output = escrow(dir.path(), &["seal", "-", "--no-key-file"], content);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let text = stdout(&output);
+        assert!(text.contains("guesses the original"), "{text}");
+        let proof = text.split_whitespace().find(|w| w.starts_with("v1-"));
+        proof.unwrap().to_owned()
+    };
+    let proof = seal(b"heads");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    assert_eq!(proof, seal(b"heads"), "it depends on nothing else");
+
+    for (content, code) in [("heads", 0), ("heads\n", 1), ("tails", 1)] {
+        let args = ["verify", &proof, "-", "--no-key-file"];
+        let output = escrow(dir.path(), &args, content.as_bytes());
+        assert_eq!(output.status.code(), Some(code), "{content:?}");
+    }
+}
+
+#[test]
 fn sealing_never_reveals_the_salt() {
     let (dir, _) = sealed(b"secret");
     let args = ["seal", "original", "--key-file", "second.json"];

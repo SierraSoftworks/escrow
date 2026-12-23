@@ -33,12 +33,17 @@ struct SaltSource {
     /// The salt, if you were given that instead of a key file.
     #[arg(long, value_name = "HEX")]
     salt: Option<String>,
+
+    /// It was sealed without a key file, so there is nothing else to give.
+    #[arg(long)]
+    no_key_file: bool,
 }
 
 impl Args {
     pub fn run(self) -> Result<ExitCode, Error> {
         let proof = read_proof(&self.proof)?;
         let salt = self.salt.read(&proof)?;
+        let keyless = salt.is_none();
         let given = input::hash(&self.file, &salt)?;
 
         if given.proof == proof {
@@ -53,7 +58,13 @@ impl Args {
             }
             None => {
                 println!("No, this is different. Something has changed since it was sealed.");
-                println!("Ask for the original file, exactly as it was, and its key file.");
+                if keyless {
+                    println!(
+                        "Ask for the original file, exactly as it was, and whether it has a key file."
+                    );
+                } else {
+                    println!("Ask for the original file, exactly as it was, and its key file.");
+                }
             }
         }
         Ok(ExitCode::FAILURE)
@@ -84,6 +95,9 @@ fn read_proof(given: &str) -> Result<Proof, Error> {
 
 impl SaltSource {
     fn read(self, proof: &Proof) -> Result<Salt, Error> {
+        if self.no_key_file {
+            return Ok(Salt::NONE);
+        }
         if let Some(path) = self.key_file {
             let key = read_key_file(&path)?;
             if key.proof != *proof {

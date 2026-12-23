@@ -560,3 +560,85 @@ async fn a_key_that_could_not_be_destroyed_at_once_is_destroyed_later() {
     );
     assert!(site.app.db.escrow_key(id).await.unwrap().is_none());
 }
+
+#[rstest]
+#[case::held(true)]
+#[case::kept(false)]
+#[actix_web::test]
+async fn without_a_salt_the_original_is_all_anybody_needs(#[case] held: bool) {
+    let site = Site::new().await;
+    let author = site.member().await;
+    let proof = prove(&Salt::NONE, b"heads");
+    let path = format!("/escrows/{proof}");
+    let release = format!("{path}/release");
+    let mut new = details(&proof, if held { "held" } else { "none" }, None, None);
+    new["guessable"] = json!(true);
+    if held {
+        new["original"] = json!({ "kind": "text" });
+        upload(&author, "/escrows", &new, b"heads").await.ok();
+    } else {
+        author.post("/escrows", &new).await.ok();
+    }
+
+    // Everyone can see that it has no salt, but the server still doesn't show the original.
+    let reply = site.visitor().get(&path).await;
+    let escrow: Escrow = reply.json();
+    assert!(escrow.guessable && escrow.opening.is_none());
+    let reply = site.visitor().get(&format!("{path}/content")).await;
+    assert_eq!(reply.problem(), ProblemCode::NotFound);
+
+    // Somebody else who seals the same thing would get the same proof.
+    let reply = if held {
+        upload(&site.member().await, "/escrows", &new, b"heads").await
+    } else {
+        site.member().await.post("/escrows", &new).await
+    };
+    assert_eq!(reply.problem(), ProblemCode::AlreadySealed);
+
+    let salted = json!({ "salt": *Salt::generate().unwrap().expose_hex() });
+    let reply = author.post(&release, &salted).await;
+    assert_eq!(reply.problem(), ProblemCode::BadRequest);
+    if held {
+        author.post(&release, &json!({})).await.ok();
+    } else {
+        let original = json!({ "original": { "kind": "text" } });
+        let reply = upload(&author, &release, &original, b"tails").await;
+        assert_eq!(reply.problem(), ProblemCode::DoesNotMatch);
+        upload(&author, &release, &original, b"heads").await.ok();
+    }
+    let opening = site.visitor().get(&path).await.json::<Escrow>().opening;
+    assert!(opening.unwrap().salt.is_none());
+    let reply = site.visitor().get(&format!("{path}/content")).await;
+    assert_eq!(reply.text(), "heads");
+}
+
+#[actix_web::test]
+async fn a_seal_never_claims_protection_it_does_not_have() {
+    let site = Site::new().await;
+    let author = site.member().await;
+    let proof = prove(&Salt::NONE, b"heads");
+    let refused = async |new: Value| {
+        let reply = author.post("/escrows", &new).await;
+        assert_eq!(reply.problem(), ProblemCode::BadRequest, "{new}");
+    };
+    refused(details(&proof, "salt", Some(&Salt::NONE), None)).await;
+    for (custody, salt) in [
+        ("salt", None),
+        ("salt", Some(Salt::generate().unwrap())),
+        ("none", Some(Salt::generate().unwrap())),
+    ] {
+        let mut new = details(&proof, custody, salt.as_ref(), None);
+        new["guessable"] = json!(true);
+        refused(new).await;
+    }
+
+    // One that the server only finds out about at the end.
+    let new = details(&proof, "none", None, None);
+    author.post("/escrows", &new).await.ok();
+    let body = json!({ "salt": *Salt::NONE.expose_hex() });
+    let release = format!("/escrows/{proof}/release");
+    assert_eq!(
+        author.post(&release, &body).await.problem(),
+        ProblemCode::BadRequest
+    );
+}

@@ -95,6 +95,9 @@ pub fn Permalink(props: &PermalinkProps) -> Html {
                     } else {
                         <span>{ "Escrow doesn't have the original. Whoever sealed it is keeping it." }</span>
                     }
+                    if escrow.guessable {
+                        <span>{ "Anyone who has the original, or guesses it, can already check it." }</span>
+                    }
                     <span>{ "Anyone can seal more than one answer and show you only the right one. Ask if there are others." }</span>
                 </Stack></Card>
                 { check("I've been sent the original") }
@@ -119,7 +122,7 @@ pub fn Permalink(props: &PermalinkProps) -> Html {
         State::Erased => html! {
             <>
                 <Banner tone={Tone::Neutral} size={Size::Large} icon={icons::LOCK_OPEN}>{ format!("Opened, and then deleted on {ended_on}.") }</Banner>
-                <Card>{ format!("It was sealed on {sealed_on}. If you saved the original and the key file, you can still check them.") }</Card>
+                <Card>{ format!("It was sealed on {sealed_on}. {}", if escrow.guessable { "If you saved the original, you can still check it." } else { "If you saved the original and the key file, you can still check them." }) }</Card>
                 { seal(compare) }
                 { check("Check what you saved") }
             </>

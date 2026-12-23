@@ -39,7 +39,15 @@ To open the seal, send someone both files. They check them against the proof you
 escrow verify v1-3614… prediction.txt --key-file prediction.txt.escrow-key.json
 ```
 
-It exits with 0 if the file is exactly what was sealed, 1 if it isn't, and 2 if it couldn't be
+If it isn't sensitive and you don't mind people guessing, you can do without the key file. The original
+is then all anyone needs, but anyone who guesses it can tell that they are right:
+
+```sh
+escrow seal --no-key-file prediction.txt
+escrow verify v1-3614… prediction.txt --no-key-file
+```
+
+`verify` exits with 0 if the file is exactly what was sealed, 1 if it isn't, and 2 if it couldn't be
 checked.
 
 You don't have to trust Escrow to check a proof. OpenSSL gives the same 64 digits, using the salt

@@ -311,3 +311,57 @@ test("someone who is invited can make an account, once", async ({ browser }) => 
   await expect(author.getByText(/^Not used yet/)).toHaveCount(0);
   await expect(author.locator(".message")).toHaveCount(0);
 });
+
+test("without guess prevention, the original is all anybody needs", async ({ browser }) => {
+  const text = "Heads";
+  const link = await seal(author, { title: "Coin toss", text, mine: true, guessable: true });
+  // There is no key to save, and nothing stops them leaving.
+  await expect(author.getByText("Keep an exact copy of the original")).toBeVisible();
+  await expect(author.getByText(/key file/)).toHaveCount(0);
+
+  const friend = await visitor(browser);
+  const friendProblems = watch(friend);
+  await friend.goto(link);
+  await expect(friend.getByText("or guesses it, can already check it")).toBeVisible();
+  await friend.getByRole("link", { name: "I've been sent the original" }).click();
+  await expect(friend.getByText("Now add what they gave you")).toBeVisible();
+  await friend.getByLabel("What they gave you").fill("Tails");
+  await expect(friend.getByText("No, this is different")).toBeVisible();
+  await friend.getByLabel("What they gave you").fill(text);
+  await expect(friend.getByText("Yes, it's the same")).toBeVisible();
+
+  // The same words always make the same seal, so there can only be one.
+  await author.getByRole("link", { name: "New", exact: true }).click();
+  await author.getByLabel("Your text").fill(text);
+  await author.getByLabel("Title").fill("Again");
+  await author.getByRole("switch", { name: /Prevent guessing/ }).uncheck({ force: true });
+  await author.getByRole("button", { name: "Seal it" }).click();
+  await expect(author.getByText("You've already sealed exactly this")).toBeVisible();
+
+  await author.getByRole("link", { name: "My seals" }).click();
+  await author.getByRole("link", { name: "Coin toss" }).click();
+  await openSeal(author);
+  const dialog = author.getByRole("alertdialog", { name: "Open the seal?" });
+  await dialog.getByLabel("The original, exactly as you sealed it").fill(text);
+  await author.getByRole("button", { name: "Show everyone" }).click();
+  await expect(author.getByText("Everyone with your link can see this")).toBeVisible();
+  await expect(author.getByRole("button", { name: "Save key file" })).toHaveCount(0);
+  await friend.goto(link);
+  await expect(friend.locator(".content")).toHaveText(text);
+  await friend.getByText("Technical details").click();
+  await expect(friend.getByText("None, because guessing isn't prevented")).toBeVisible();
+  expect(friendProblems).toEqual([]);
+});
+
+test("Escrow can keep the original of a seal anyone can check", async ({ browser }) => {
+  const link = await seal(author, { title: "Best of three", text: "Two heads", guessable: true });
+  await author.getByRole("link", { name: "My seals" }).click();
+  await author.getByRole("link", { name: "Best of three" }).click();
+  await expect(author.getByText("Two heads")).toBeVisible();
+  await openSeal(author);
+  await author.getByRole("button", { name: "Show everyone" }).click();
+  await expect(author.getByText("Everyone with your link can see this")).toBeVisible();
+  const friend = await visitor(browser);
+  await friend.goto(link);
+  await expect(friend.getByText(/^This is exactly what was sealed on/)).toBeVisible();
+});

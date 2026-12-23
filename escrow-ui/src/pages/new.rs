@@ -20,6 +20,8 @@ pub struct Sealed {
     pub salt: Salt,
     pub custody: Custody,
     pub name: Option<String>,
+    /// Made without a salt, so there is no key to look after.
+    pub guessable: bool,
     /// The key file is the only copy of the salt, and they haven't said that they have it.
     pub at_risk: bool,
 }
@@ -32,8 +34,15 @@ pub fn New() -> Html {
     let label = use_state(AttrValue::default);
     let keep = use_state(|| false);
     let salt_only = use_state(|| false);
+    let prevent = use_state(|| true);
     // Made when the page opens, so that the seal on it is the one they will get.
-    let salt = use_state(|| Salt::generate().ok());
+    let random = use_state(|| Salt::generate().ok());
+    let guessable = !*prevent;
+    let salt = if guessable {
+        Some(Salt::NONE)
+    } else {
+        (*random).clone()
+    };
     let busy = use_state(|| false);
     let failed = use_state(|| None::<Problem>);
     let tried = use_state(|| false);
@@ -41,8 +50,8 @@ pub fn New() -> Html {
 
     let custody = match (*keep, *salt_only) {
         (false, _) => Custody::Held,
-        (true, true) => Custody::Salt,
-        (true, false) => Custody::None,
+        (true, true) if !guessable => Custody::Salt,
+        (true, _) => Custody::None,
     };
     let limit = describe_size(session.info.max_content);
     let too_large = custody == Custody::Held && draft.size() > session.info.max_content;
@@ -65,9 +74,9 @@ pub fn New() -> Html {
             busy.set(true);
             failed.set(None);
             spawn_local(async move {
-                match submit(&draft, &label, custody, (*salt).clone()).await {
+                match submit(&draft, &label, custody, salt).await {
                     Ok((escrow, used)) => {
-                        let at_risk = custody == Custody::None;
+                        let at_risk = custody == Custody::None && !guessable;
                         if at_risk {
                             save_key_file(escrow.proof, &used, draft.name());
                         }
@@ -76,6 +85,7 @@ pub fn New() -> Html {
                             salt: used,
                             custody,
                             name: draft.name(),
+                            guessable,
                             at_risk,
                         })));
                         navigator.push(&Route::Sealed);
@@ -148,7 +158,7 @@ pub fn New() -> Html {
             <div class="split">
                 <Card title="What do you want to seal?" level={2}>
                     <Stack>
-                        <OriginalInput draft={(*draft).clone()} text_label="Your text" hint="Kept secret until you open the seal."
+                        <OriginalInput draft={(*draft).clone()} text_label="Your text" hint={if guessable { "Not shown to anyone until you open the seal, but they could guess it." } else { "Kept secret until you open the seal." }}
                             file_hint={if *keep { "Photos, documents, anything.".to_owned() } else { format!("Photos, documents, anything up to {limit}.") }}
                             on_change={let draft = draft.clone(); move |next| draft.set(next)} />
                         if let Some(error) = original_error {
@@ -157,13 +167,23 @@ pub fn New() -> Html {
                         <Field label="Title" hint="Not secret. People you share with will see this." error={text(title_error)}>
                             <TextInput value={(*label).clone()} on_input={let label = label.clone(); move |text: String| label.set(text.into())} />
                         </Field>
+                        <ToggleSwitch checked={*prevent} on_change={let prevent = prevent.clone(); move |on| prevent.set(on)}
+                            description={if guessable {
+                                "Anyone who guesses what it says can find out they're right, even before you open it. In return, there's never a key file to look after."
+                            } else {
+                                "Nobody can test a guess, such as a score or a name, until you open it. Turn this off for something simple that isn't sensitive."
+                            }}>{ "Prevent guessing" }</ToggleSwitch>
                     </Stack>
                 </Card>
                 <Card title="Who keeps the original?" level={2}>
                     <RadioGroup value={if *keep { "me" } else { "escrow" }} label="Who keeps the original?"
                         on_change={let keep = keep.clone(); move |value: AttrValue| keep.set(value == "me")}>
                         <RadioCard value="escrow" description="We lock it away. When you're ready, one button shows it to everyone you shared with.">{ "Escrow keeps it safe (recommended)" }</RadioCard>
-                        <RadioCard value="me" description="It never leaves this device. You get a key file to look after. If you lose it, nobody can ever open the seal.">{ "I'll keep it myself" }</RadioCard>
+                        <RadioCard value="me" description={if guessable {
+                            "It never leaves this device. Keep an exact copy, because nobody can check your seal without it."
+                        } else {
+                            "It never leaves this device. You get a key file to look after. If you lose it, nobody can ever open the seal."
+                        }}>{ "I'll keep it myself" }</RadioCard>
                     </RadioGroup>
                 </Card>
             </div>
@@ -187,9 +207,9 @@ pub fn New() -> Html {
             }}>
                 <SealName proof={proving.proof()} {waiting} />
             </Card>
-            <Technical proof={proving.proof()} salt={salt.as_ref().map(|salt| AttrValue::from(salt.expose_hex().to_string()))}>
+            <Technical proof={proving.proof()} salt={salt.map(|salt| AttrValue::from(salt.expose_hex().to_string()))}>
                 <DescriptionItem term="Another way" wide=true>
-                    <Checkbox checked={*salt_only} disabled={!*keep} on_change={let salt_only = salt_only.clone(); move |on| salt_only.set(on)}
+                    <Checkbox checked={*salt_only} disabled={!*keep || guessable} on_change={let salt_only = salt_only.clone(); move |on| salt_only.set(on)}
                         description="For when you keep the original yourself. You don't need the key file, because opening the seal publishes the salt.">{ "Store only the salt" }</Checkbox>
                 </DescriptionItem>
             </Technical>
@@ -215,6 +235,7 @@ async fn submit(
     let no_salt =
         || problem("Your browser couldn't make a random number, so this can't be sealed.");
     let mut salt = salt.ok_or_else(no_salt)?;
+    let guessable = salt.is_none();
     let original = match custody {
         Custody::Held => Some(
             draft
@@ -229,19 +250,25 @@ async fn submit(
             proof,
             label: label.to_owned(),
             custody,
-            salt: (custody != Custody::None).then(|| salt.clone()),
+            guessable,
+            salt: (custody != Custody::None && !guessable).then(|| salt.clone()),
             original: original.is_some().then(|| draft.describe()),
         };
         match api::seal(&new, original.as_ref()).await {
             Ok(escrow) if escrow.proof == proof => return Ok((escrow, salt)),
             Ok(_) => return Err(problem("The server answered about a different seal.")),
-            Err(err) if err.code == ProblemCode::WordsTaken => {
+            Err(err) if err.code == ProblemCode::WordsTaken && !guessable => {
                 salt = Salt::generate().map_err(|_| no_salt())?;
             }
             // The last attempt may have worked although its answer never arrived.
             Err(err) if err.code == ProblemCode::AlreadySealed => {
                 let escrow = api::escrow(proof).await?;
-                return if escrow.mine {
+                return if guessable && escrow.mine {
+                    // It could be from long ago, so don't call it new.
+                    Err(problem(
+                        "You've already sealed exactly this. You'll find it in My seals.",
+                    ))
+                } else if escrow.mine {
                     Ok((escrow, salt))
                 } else {
                     Err(err)
@@ -280,6 +307,7 @@ pub fn SealedPage() -> Html {
                 salt: sealed.salt.clone(),
                 custody: sealed.custody,
                 name: sealed.name.clone(),
+                guessable: sealed.guessable,
                 at_risk: false,
             })));
         })
@@ -303,7 +331,7 @@ pub fn SealedPage() -> Html {
 
     html! {
         <Page title="It's sealed" narrow=true>
-            <PageHeader title="It's sealed" subtitle="Now send it to someone. They can see that you sealed something, but not what." />
+            <PageHeader title="It's sealed" subtitle={if sealed.guessable { "Now send it to someone. They can see that you sealed something, but not what, unless they guess." } else { "Now send it to someone. They can see that you sealed something, but not what." }} />
             if sealed.at_risk {
                 <Alert tone={Tone::Warn} title="First, make sure you have your key file" actions={html! {
                     <><Button variant={ButtonVariant::Primary} on_click={have_key}>{ "I have it" }</Button><Button icon={icons::DOWNLOAD} on_click={save_key.clone()}>{ "Save it again" }</Button></>
@@ -326,7 +354,12 @@ pub fn SealedPage() -> Html {
             if *no_picture {
                 <Alert tone={Tone::Danger}>{ "Your browser couldn't make the picture. A screenshot works just as well." }</Alert>
             }
-            if !sealed.at_risk {
+            if sealed.guessable && sealed.custody == Custody::None {
+                <Alert tone={Tone::Info} title="Keep an exact copy of the original">
+                    { "It's all you need to show what you sealed, and we don't have it. Even one changed letter would make it different." }
+                </Alert>
+            }
+            if !sealed.at_risk && !sealed.guessable {
                 <Alert tone={Tone::Info} title={if sealed.custody == Custody::None { "Keep your key file safe" } else { "Keep a spare key" }}
                     actions={html! { <Button icon={icons::DOWNLOAD} on_click={save_key}>{ "Save key file" }</Button> }}>
                     { match sealed.custody {

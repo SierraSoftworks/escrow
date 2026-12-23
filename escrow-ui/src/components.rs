@@ -212,6 +212,7 @@ pub fn Technical(props: &TechnicalProps) -> Html {
     let copy = |value: String| {
         html! { <span class="hex"><Copyable mono=true {value} /></span> }
     };
+    let no_salt = |salt: &AttrValue| salt.as_str() == *Salt::NONE.expose_hex();
     let command = props.salt.as_ref().zip(props.command_for.as_ref());
     html! {
         <Panel title="Technical details" collapsible=true collapsed=true class="no-print">
@@ -224,7 +225,9 @@ pub fn Technical(props: &TechnicalProps) -> Html {
                         }
                     }
                     if let Some(salt) = &props.salt {
-                        <DescriptionItem term="Salt" wide=true>{ copy(salt.to_string()) }</DescriptionItem>
+                        <DescriptionItem term="Salt" wide=true>
+                            if no_salt(salt) { { "None, because guessing isn't prevented" } } else { { copy(salt.to_string()) } }
+                        </DescriptionItem>
                     }
                     { props.children.clone() }
                 </DescriptionList>

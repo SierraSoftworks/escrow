@@ -103,7 +103,11 @@ pub struct NewEscrow {
     /// Public from the start.
     pub label: String,
     pub custody: Custody,
-    /// Required unless `custody` is `none`, when it must be left out.
+    /// Sealed with [`Salt::NONE`], so that nobody ever needs a key file. In return, anyone who
+    /// guesses the original can tell that they are right. `custody` can't be `salt`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guessable: bool,
+    /// Required unless `custody` is `none` or it is `guessable`, when it must be left out.
     #[serde(default, with = "salt", skip_serializing_if = "Option::is_none")]
     pub salt: Option<Salt>,
     /// Required if `custody` is `held`, and must be left out otherwise.
@@ -129,6 +133,9 @@ pub struct Escrow {
     pub proof: Proof,
     pub label: String,
     pub custody: Custody,
+    /// Made without a salt, so the original alone is enough to check it, even before release.
+    #[serde(default)]
+    pub guessable: bool,
     pub state: State,
     /// When the server registered the proof.
     pub created_at: Timestamp,

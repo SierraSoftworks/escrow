@@ -52,7 +52,13 @@ export async function read(download: Download): Promise<Buffer> {
 /** Types into "Seal something" and seals it, giving back the short link. */
 export async function seal(
   page: Page,
-  { title, text, file, mine }: { title: string; text?: string; file?: string; mine?: boolean },
+  {
+    title,
+    text,
+    file,
+    mine,
+    guessable,
+  }: { title: string; text?: string; file?: string; mine?: boolean; guessable?: boolean },
 ): Promise<string> {
   await page.getByRole("link", { name: "New", exact: true }).click();
   if (file) {
@@ -62,6 +68,9 @@ export async function seal(
     await page.getByLabel("Your text").fill(text ?? "");
   }
   await page.getByLabel("Title").fill(title);
+  const prevent = page.getByRole("switch", { name: /Prevent guessing/ });
+  await expect(prevent).toBeChecked();
+  if (guessable) await prevent.uncheck({ force: true });
   if (mine) await page.getByRole("radio", { name: "I'll keep it myself" }).check({ force: true });
   await expect(page.locator(".words")).not.toHaveClass(/words--empty/);
   await page.getByRole("button", { name: "Seal it" }).click();

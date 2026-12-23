@@ -11,13 +11,27 @@ proof = "v1-" + hex(HMAC-SHA-256(key = salt, message = content))
 
 - **Salt:** exactly 32 bytes from the operating system's random source, or Web Crypto in a browser.
   Other lengths are rejected. HMAC pads short keys with zeros and hashes long ones, so with free
-  lengths two salts could give one proof. Nobody can choose their own salt.
+  lengths two salts could give one proof. Nobody can choose their own salt, but they can choose
+  to have none.
 - **Content:** the exact bytes. Files are never altered. Text typed into the browser is UTF-8 with
   `\n` line endings, and is not trimmed or normalised.
 - **Not covered:** file names, titles and dates. Anything that matters belongs inside the content.
 
 While the salt is secret, the proof reveals nothing, even about a one-word message. Once it is
 public anyone can test guesses, so a salt must never be published without its content.
+
+### No salt
+
+An author who doesn't mind people guessing can leave the salt out. It is then 32 zero bytes, which
+HMAC treats the same as an empty key. The original alone is enough to check the proof, so there is no
+key file. In return:
+
+- Anyone who guesses the content can tell that they are right, before it is opened. A score, a name or
+  a date is easy to guess.
+- Everybody who seals the same content gets the same proof, words and picture.
+
+The proof itself doesn't show whether it has a salt. A server says so in `guessable`, and never
+accepts zeros as the salt of a seal that is supposed to be protected.
 
 ## Six words
 

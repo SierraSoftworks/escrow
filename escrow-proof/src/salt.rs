@@ -16,6 +16,18 @@ impl Salt {
     /// The length of every salt, in bytes.
     pub const LEN: usize = 32;
 
+    /// Stands in for a salt when the author doesn't mind people guessing.
+    ///
+    /// The proof then depends on the content alone, so anyone with the content can check it, and
+    /// anyone who guesses the content can tell that they are right. HMAC pads its key with zeros,
+    /// so this is the same as using no key at all.
+    pub const NONE: Self = Self([0; Self::LEN]);
+
+    /// Whether this is [`Salt::NONE`], and so protects nothing.
+    pub fn is_none(&self) -> bool {
+        self.0 == Self::NONE.0
+    }
+
     /// Draws a new salt from the operating system, or Web Crypto in a browser.
     pub fn generate() -> Result<Self, RandomnessError> {
         let mut salt = Self([0; Self::LEN]);
@@ -75,6 +87,12 @@ mod tests {
         let (a, b) = (Salt::generate().unwrap(), Salt::generate().unwrap());
         assert_ne!(a.expose(), b.expose());
         assert_ne!(a.expose(), &[0; 32]);
+    }
+
+    #[test]
+    fn only_a_missing_salt_protects_nothing() {
+        assert!(Salt::NONE.is_none());
+        assert!(!Salt::generate().unwrap().is_none());
     }
 
     #[test]
