@@ -1,0 +1,75 @@
+# Proof format, version 1
+
+Everything here is permanent: proofs, words and pictures that people have already saved must keep
+their meaning. A different construction needs a new version.
+
+## Proof
+
+```text
+proof = "v1-" + hex(HMAC-SHA-256(key = salt, message = content))
+```
+
+- **Salt:** exactly 32 bytes from the operating system's random source, or Web Crypto in a browser.
+  Other lengths are rejected. HMAC pads short keys with zeros and hashes long ones, so with free
+  lengths two salts could give one proof. Nobody can choose their own salt.
+- **Content:** the exact bytes. Files are never altered. Text typed into the browser is UTF-8 with
+  `\n` line endings, and is not trimmed or normalised.
+- **Not covered:** file names, titles and dates. Anything that matters belongs inside the content.
+
+While the salt is secret, the proof reveals nothing, even about a one-word message. Once it is
+public anyone can test guesses, so a salt must never be published without its content.
+
+## Six words
+
+The first 66 bits of the proof, most significant first, as six 11-bit indexes into the
+[BIP-39 English list](https://github.com/bitcoin/bips/blob/master/bip-0039/english.txt).
+
+Words are for reading aloud and looking a seal up. An author who tries about 2^33 salts can find two
+contents that share the same six, so they are never accepted as proof.
+
+## Picture
+
+Drawn from `SHA-256("escrow-seal-v1" || proof)`, where `proof` is the 32 raw bytes. Quarters run left
+to right, then top to bottom.
+
+| Bytes | Bits | Choose |
+| --- | --- | --- |
+| 0 | 0-2, 3-5 | Base colour, large shape |
+| 1-4, one per quarter | 0-2, 3-4 | Quarter's shape, highlight colour |
+| 5-16, three per quarter | first byte 0-2, then 16 bits | Kind of texture, its light and dark detail |
+
+The palettes and paths are in [`seal.rs`](../escrow-proof/src/seal.rs), pinned by golden files.
+Pictures help people notice a difference, and are never accepted as proof either.
+
+## Links
+
+| Link | Carries |
+| --- | --- |
+| `/p/<six-words>` | 66 bits, enough to look a seal up |
+| `/p/<six-words>/<64 hex digits>` | The whole proof, and doesn't rely on the server |
+
+If the words and digits of a full link disagree, it is refused.
+
+## Key file
+
+JSON holding what is needed, besides the original, to open a seal without a server.
+
+| Field | Meaning |
+| --- | --- |
+| `format` | Always `escrow-key` |
+| `version` | `1` |
+| `proof` | The proof |
+| `salt` | 64 hex digits, secret until the seal is opened |
+| `name` | Optional file name, as a reminder |
+| `about` | A note for whoever finds the file, ignored when reading |
+
+The proof inside a key file shows which seal it belongs to and nothing more. Checking always starts
+from the proof the recipient already had, since an author could supply a matching key file for
+something else.
+
+## What a proof does not show
+
+- That the author has the content now. Until a seal is opened, a proof could be 32 random bytes.
+- When it was made. The proof carries no time.
+- Who made it. Anyone can copy a proof and claim it.
+- That it is the only one. Someone could seal ten predictions and open the one that came true.

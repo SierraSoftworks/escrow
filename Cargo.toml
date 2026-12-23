@@ -1,0 +1,56 @@
+[workspace]
+resolver = "3"
+members = ["escrow-proof", "escrow-server"]
+default-members = ["escrow-server"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+authors = ["Sierra Softworks"]
+repository = "https://github.com/SierraSoftworks/escrow"
+homepage = "https://github.com/SierraSoftworks/escrow"
+publish = false
+
+[workspace.dependencies]
+# ---- internal ----
+escrow-proof = { path = "escrow-proof" }
+
+# ---- crypto ----
+getrandom = "0.4"
+hex = "0.4.3"
+hmac = { version = "0.13.0", features = ["zeroize"] }
+sha2 = "0.11.0"
+zeroize = { version = "1.9.0", features = ["derive", "serde"] }
+
+# ---- text / serialization ----
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+unicode-normalization = "0.1.24"
+
+# ---- errors / cli ----
+clap = { version = "4.6.7", features = ["derive", "cargo"] }
+human-errors = { version = "0.2.4", features = ["pretty"] }
+thiserror = "2"
+
+# ---- dev ----
+pretty_assertions = "1.4.1"
+proptest = "1"
+rstest = "0.28.0"
+tempfile = "3.27.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
