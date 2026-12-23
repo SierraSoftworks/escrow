@@ -1,0 +1,14 @@
+target/
+.DS_Store
+/config.toml
+.env
+
+# Key files hold the salt that opens a seal.
+*.escrow-key.json
+
+# The database, and the sidecars WAL mode keeps beside it.
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite.key
+data/

@@ -1,0 +1,2 @@
+# Golden tests compare output byte for byte, so check text out with LF everywhere.
+* text=auto eol=lf
