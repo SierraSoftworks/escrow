@@ -12,6 +12,7 @@ mod contents;
 mod original;
 mod pages;
 mod passkey;
+mod sso;
 
 fn main() {
     console_error_panic_hook::set_once();

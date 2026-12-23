@@ -34,8 +34,19 @@ async fn start_registration(
     request: HttpRequest,
     Json(body): Json<StartRegistration>,
 ) -> Result<web::Json<PasskeyChallenge>, Failure> {
-    let sign_ups = app.config.accounts.sign_ups;
-    let grant = if app.setup.required() {
+    let grant = grant(&app, &request, app.config.accounts.sign_ups, body).await?;
+    Ok(web::Json(app.passkeys.start_account(grant)?))
+}
+
+/// Decides whether somebody may make an account. `sign_ups` is the rule for the way they want to
+/// sign in to it.
+pub async fn grant(
+    app: &App,
+    request: &HttpRequest,
+    sign_ups: SignUps,
+    body: StartRegistration,
+) -> Result<Grant, Failure> {
+    Ok(if app.setup.required() {
         // Nobody else can join until the administrator has.
         if !body
             .setup_token
@@ -57,15 +68,14 @@ async fn start_registration(
         }
         Grant::Invite(hash)
     } else if sign_ups == SignUps::Open {
-        limit(&app.sign_up_limit, &app, &request)?;
+        limit(&app.sign_up_limit, app, request)?;
         Grant::Open
     } else {
         return Err(Failure::forbidden(
             ProblemCode::Forbidden,
             "You need an invite to make an account here.",
         ));
-    };
-    Ok(web::Json(app.passkeys.start_account(grant)?))
+    })
 }
 
 async fn finish_registration(
@@ -78,11 +88,15 @@ async fn finish_registration(
         .passkeys
         .finish_account(&app.db, &body, token.session())
         .await?;
+    account_made(&app, grant);
+    signed_in(&app, token).await
+}
+
+pub fn account_made(app: &App, grant: Grant) {
     if matches!(grant, Grant::First) {
         app.setup.finish();
         tracing::info!("The first account was made.");
     }
-    signed_in(&app, token).await
 }
 
 async fn start_sign_in(
@@ -158,17 +172,21 @@ async fn remove_passkey(
     id: web::Path<String>,
 ) -> Result<HttpResponse, Failure> {
     let id = URL_SAFE_NO_PAD.decode(&*id).unwrap_or_default();
-    match app.db.remove_passkey(account.user.id, id).await? {
+    match app
+        .db
+        .remove_passkey(account.user.id, id, app.issuer())
+        .await?
+    {
         Removed::Yes => Ok(HttpResponse::NoContent().finish()),
         Removed::NotFound => Err(Failure::not_found("You don't have that passkey.")),
         Removed::LastOne => Err(Failure::conflict(
             ProblemCode::WrongState,
-            "This is your only passkey, and without it nobody could ever sign in to this account again. Add another one first.",
+            "This is the only way to sign in to your account, and without it nobody ever could again. Add another one first.",
         )),
     }
 }
 
-async fn signed_in(app: &App, token: Token) -> Result<HttpResponse, Failure> {
+pub async fn signed_in(app: &App, token: Token) -> Result<HttpResponse, Failure> {
     let user = app
         .db
         .session_user(token.hash())
@@ -180,7 +198,7 @@ async fn signed_in(app: &App, token: Token) -> Result<HttpResponse, Failure> {
         .json(me))
 }
 
-fn describe(user: &User, token: &Token) -> Me {
+pub fn describe(user: &User, token: &Token) -> Me {
     Me {
         created_at: user.created_at,
         admin: user.admin,

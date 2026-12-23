@@ -4,6 +4,7 @@ mod accounts;
 pub mod error;
 mod escrows;
 mod extract;
+mod identities;
 mod invites;
 mod submission;
 #[cfg(test)]
@@ -18,13 +19,13 @@ use actix_web::dev::{ServiceRequest, ServiceResponse};
 use actix_web::http::{Method, header};
 use actix_web::middleware::{Compress, DefaultHeaders, Next, from_fn};
 use actix_web::{HttpRequest, HttpResponse, HttpServer, web};
-use escrow_api::{ProblemCode, ServerInfo};
+use escrow_api::{ProblemCode, ServerInfo, SingleSignOn};
 use human_errors::{Error, ResultExt, user};
 use tokio::sync::Semaphore;
 use url::Url;
 
 use crate::auth::limiter::Limiter;
-use crate::auth::{Passkeys, Setup};
+use crate::auth::{Oidc, Passkeys, Setup};
 use crate::config::{Config, is_loopback};
 use crate::crypto::{SecretKey, SecretStore, missing_key};
 use crate::db::Database;
@@ -42,6 +43,7 @@ pub struct App {
     pub db: Database,
     pub secrets: SecretStore,
     pub passkeys: Passkeys,
+    pub oidc: Option<Oidc>,
     pub setup: Setup,
     sign_in_limit: Limiter,
     lookup_limit: Limiter,
@@ -103,6 +105,11 @@ impl App {
 
         Ok(Self {
             passkeys: Passkeys::new(server)?,
+            oidc: config
+                .oidc
+                .as_ref()
+                .map(|oidc| Oidc::new(oidc, server))
+                .transpose()?,
             setup: Setup::prepare(&server.setup_token(), db.has_users().await?)?,
             sign_in_limit: Limiter::new(20, Duration::from_secs(3)),
             lookup_limit: Limiter::new(60, Duration::from_secs(1)),
@@ -115,9 +122,20 @@ impl App {
         })
     }
 
+    /// The identity provider in use now.
+    fn issuer(&self) -> Option<String> {
+        self.config
+            .oidc
+            .as_ref()
+            .map(|oidc| oidc.issuer().to_owned())
+    }
+
     /// Clears out what has expired, and anything deleted that couldn't be cleared at the time.
     async fn tidy(&self) -> Result<(), Error> {
         self.passkeys.prune();
+        if let Some(oidc) = &self.oidc {
+            oidc.prune();
+        }
         self.db.remove_expired_sessions().await?;
         self.db.remove_expired_invites().await?;
         self.db.destroy_ended_keys().await?;
@@ -207,6 +225,7 @@ fn routes(config: &mut web::ServiceConfig, app: web::Data<App>) {
                 .route("/health", web::get().to(health))
                 .route("/config", web::get().to(info))
                 .configure(accounts::routes)
+                .configure(identities::routes)
                 .configure(escrows::routes)
                 .configure(invites::routes)
                 .default_service(web::to(|| async {
@@ -236,6 +255,10 @@ async fn info(app: web::Data<App>) -> web::Json<ServerInfo> {
     web::Json(ServerInfo {
         setup_required: app.setup.required(),
         sign_ups: app.config.accounts.sign_ups,
+        single_sign_on: app.config.oidc.as_ref().map(|oidc| SingleSignOn {
+            name: oidc.name.clone(),
+            sign_ups: app.config.oidc_sign_ups(),
+        }),
         max_content: app.config.limits.max_content,
     })
 }

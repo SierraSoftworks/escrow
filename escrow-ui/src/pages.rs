@@ -5,5 +5,6 @@ pub mod join;
 pub mod new;
 pub mod passkeys;
 pub mod permalink;
+pub mod returned;
 pub mod seal;
 pub mod sign_in;

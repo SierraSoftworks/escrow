@@ -190,7 +190,15 @@ pub fn New() -> Html {
             <Card title="Your seal" level={2} subtitle="Made from what you want to seal. Change one letter and it looks completely different." footer={html! {
                 <Stack>
                     if sign_in_needed {
-                        <Alert tone={Tone::Warn} title="You've been signed out" actions={html! { <Button on_click={sign_in_again}>{ "Sign in" }</Button> }}>
+                        <Alert tone={Tone::Warn} title="You've been signed out" actions={html! {
+                            <>
+                            <Button on_click={sign_in_again}>{ "Sign in" }</Button>
+                            // Going there from here would lose what they have written.
+                            if let Some(sso) = &session.info.single_sign_on {
+                                <Button href={NavTarget::route(Route::SignIn)} target="_blank">{ format!("Use {} in a new tab", sso.name) }</Button>
+                            }
+                            </>
+                        }}>
                             { "Sign in again, and then seal it. Nothing here has been lost." }
                         </Alert>
                     } else {

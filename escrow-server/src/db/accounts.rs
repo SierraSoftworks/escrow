@@ -4,6 +4,7 @@ use human_errors::Error;
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, Transaction};
 
+use super::identities::{self, NewIdentity};
 use super::{Database, Stamp, invites};
 
 /// How a passkey refers to its account. Random, so it says nothing about how many there are.
@@ -65,6 +66,19 @@ impl PasskeyRow {
     }
 }
 
+/// How somebody will sign in to a new account.
+pub enum NewMethod {
+    Passkey(NewPasskey),
+    Identity(NewIdentity),
+}
+
+/// What started a session. Removing it ends the session.
+#[derive(Clone, Copy)]
+pub(super) enum Method {
+    Passkey(i64),
+    Identity(i64),
+}
+
 /// A session about to be started.
 pub struct NewSession {
     pub token_hash: TokenHash,
@@ -114,11 +128,15 @@ impl Database {
         &self,
         grant: Grant,
         handle: Handle,
-        passkey: NewPasskey,
+        method: NewMethod,
         session: NewSession,
     ) -> Result<Joined, Error> {
         self.write(move |tx| {
-            if registered(tx, &passkey.credential_id)? {
+            let registered = match &method {
+                NewMethod::Passkey(passkey) => registered(tx, &passkey.credential_id)?,
+                NewMethod::Identity(identity) => identities::owner(tx, identity)?.is_some(),
+            };
+            if registered {
                 return Ok(Joined::AlreadyRegistered);
             }
             let allowed = match grant {
@@ -130,8 +148,13 @@ impl Database {
                 return Ok(Joined::TooLate);
             }
             let user = insert_user(tx, handle, matches!(grant, Grant::First))?;
-            let passkey = insert_passkey(tx, user, &passkey)?;
-            insert_session(tx, user, passkey, &session)?;
+            let method = match &method {
+                NewMethod::Passkey(passkey) => Method::Passkey(insert_passkey(tx, user, passkey)?),
+                NewMethod::Identity(identity) => {
+                    Method::Identity(identities::insert(tx, user, identity)?)
+                }
+            };
+            insert_session(tx, user, method, &session)?;
             Ok(Joined::Yes)
         })
         .await
@@ -168,10 +191,13 @@ impl Database {
         .await
     }
 
+    /// Removes a passkey, unless the account could never be opened again without it. `issuer` is
+    /// the identity provider in use now.
     pub async fn remove_passkey(
         &self,
         user: UserId,
         credential_id: Vec<u8>,
+        issuer: Option<String>,
     ) -> Result<Removed, Error> {
         self.write(move |tx| {
             let found = tx
@@ -180,12 +206,7 @@ impl Database {
             if !found {
                 return Ok(Removed::NotFound);
             }
-            let count: i64 = tx.query_row(
-                "SELECT COUNT(*) FROM passkeys WHERE user_id = ?1",
-                [user.0],
-                |row| row.get(0),
-            )?;
-            if count == 1 {
+            if ways_in(tx, user, issuer.as_deref())? == 1 {
                 return Ok(Removed::LastOne);
             }
             tx.execute(
@@ -218,7 +239,7 @@ impl Database {
             if updated == 0 {
                 return Ok(false);
             }
-            insert_session(tx, user, id, &session)?;
+            insert_session(tx, user, Method::Passkey(id), &session)?;
             Ok(true)
         })
         .await
@@ -275,7 +296,7 @@ impl Database {
             backup_state: false,
         };
         let joined = self
-            .create_user(Grant::Open, handle, passkey, session)
+            .create_user(Grant::Open, handle, NewMethod::Passkey(passkey), session)
             .await;
         assert_eq!(joined.unwrap(), Joined::Yes);
     }
@@ -329,19 +350,38 @@ fn insert_passkey(
     )
 }
 
-fn insert_session(
+/// How many different things can sign in to an account.
+pub(super) fn ways_in(
     tx: &Transaction<'_>,
     user: UserId,
-    passkey: i64,
+    issuer: Option<&str>,
+) -> rusqlite::Result<i64> {
+    tx.query_row(
+        "SELECT (SELECT COUNT(*) FROM passkeys WHERE user_id = ?1)
+              + (SELECT COUNT(*) FROM identities WHERE user_id = ?1 AND issuer = ?2)",
+        (user.0, issuer),
+        |row| row.get(0),
+    )
+}
+
+pub(super) fn insert_session(
+    tx: &Transaction<'_>,
+    user: UserId,
+    method: Method,
     session: &NewSession,
 ) -> rusqlite::Result<()> {
+    let (passkey, identity) = match method {
+        Method::Passkey(id) => (Some(id), None),
+        Method::Identity(id) => (None, Some(id)),
+    };
     tx.execute(
-        "INSERT INTO sessions (token_hash, user_id, passkey_id, created_at, expires_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO sessions (token_hash, user_id, passkey_id, identity_id, created_at, \
+         expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         (
             session.token_hash,
             user.0,
             passkey,
+            identity,
             Stamp::now(),
             Stamp::from(session.expires_at),
         ),

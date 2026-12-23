@@ -4,6 +4,7 @@ mod accounts;
 mod authenticator;
 mod escrows;
 mod sign_ups;
+mod single_sign_on;
 
 use std::path::Path;
 use std::rc::Rc;
@@ -51,6 +52,10 @@ impl Site {
         let dir = tempfile::tempdir().unwrap();
         let mut config = config(dir.path());
         change(&mut config);
+        Self::at(config, dir).await
+    }
+
+    async fn at(config: Config, dir: tempfile::TempDir) -> Self {
         let app = web::Data::new(App::new(config).await.unwrap());
 
         let shared = app.clone();

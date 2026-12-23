@@ -12,6 +12,9 @@
   The exception is a seal with no salt, which can be made only once: a second try is refused.
 - **Authors are anonymous.** An account is a passkey, with no name or email. Public records never
   mention or link accounts. The server's operator can see which seals share an account.
+- **Single sign-on is less private.** Escrow asks the identity provider for no name or email, and
+  stores only a hash of its ID for the person. But the provider knows who signs in to Escrow, and an
+  operator who knows someone's ID there can work out which account is theirs. A passkey avoids this.
 - **An invite doesn't say who used it.** The administrator sees that it was used, but not when or by
   which account.
 - **What it keeps, it has checked.** An original is stored only if it makes the proof.
@@ -72,11 +75,15 @@ Everything is under `/api/v1`, and the types are in the `escrow-api` crate. Erro
 | `POST /escrows/{proof}/erase` | Author | Destroys a released one's contents |
 | `POST /auth/register/start`, `/finish` | Depends: see below | Makes an account |
 | `POST /auth/sign-in/start`, `/finish` | Anyone | Signs in with a passkey |
+| `POST /auth/single-sign-on/start`, `/finish` | Depends: see below | Signs in, or makes an account, with the identity provider |
 | `POST /auth/sign-out` | Signed in | Signs out |
 | `GET /me` | Signed in | Shows your account and CSRF token |
 | `GET /passkeys` | Signed in | Lists your passkeys |
 | `POST /passkeys/start`, `/finish` | Signed in | Adds another passkey |
 | `DELETE /passkeys/{id}` | Signed in | Removes one, and ends the sessions it started |
+| `GET /identities` | Signed in | Lists your links to an identity provider |
+| `POST /identities/start` | Signed in | Links your account to the identity provider |
+| `DELETE /identities/{id}` | Signed in | Removes a link, and ends the sessions it started |
 | `GET /invites` | Administrator | Lists invites that haven't expired |
 | `POST /invites` | Administrator | Makes one, and shows its token this once |
 | `DELETE /invites/{id}` | Administrator | Cancels one |
@@ -102,6 +109,24 @@ The first account needs `setup_token`, and belongs to the administrator. After t
 An invite is used up only when the account is made, so giving up part way doesn't waste it. A link to
 `/join#<token>` opens the page for it. The token comes after a `#` so that browsers don't send it with
 the address, which keeps it out of the logs of any proxy. Only its hash is stored.
+
+### Single sign-on
+
+If `/config` has a `single_sign_on`, people can also sign in with that OpenID Connect provider:
+
+1. `POST` to `/auth/single-sign-on/start`. Send `{}` to sign in, or `{ "create": { … } }` to make an
+   account, with what the table above asks for. Someone who has an account already is only signed in.
+   To link the account you are signed in to, `POST` to `/identities/start` instead.
+2. Go to the `url` in the answer. The provider sends the browser back to `/sign-in/return`, with a
+   `state` and a `code`.
+3. `POST` those to `/auth/single-sign-on/finish` within 15 minutes, from the same browser.
+
+Signing in never makes an account by itself, so that someone who has a passkey doesn't end up with a
+second account by mistake. `single_sign_on.sign_ups` is the rule for who can make one this way.
+
+An account can have any number of passkeys and links, but the last one that works can't be removed.
+Removing someone at the provider stops them signing in that way again. It doesn't end a session that
+they already have, which can last 30 days, and doesn't affect their passkeys.
 
 ### Limits
 

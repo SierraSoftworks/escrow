@@ -6,7 +6,7 @@ use yewi::prelude::*;
 use crate::app::{Route, use_session};
 use crate::browser::{origin, window};
 use crate::components::{Page, ProblemAlert};
-use crate::pages::sign_in::{Entry, NoPassword, SignIn, use_door};
+use crate::pages::sign_in::{JoinButtons, SignIn, use_door};
 
 /// The link that somebody can use to make an account.
 pub fn invite_link(token: &str) -> String {
@@ -38,7 +38,7 @@ pub fn Join() -> Html {
         // This replaces the page, so the invite doesn't stay in the browser's history.
         return html! { <Redirect<Route> to={Route::Home} /> };
     }
-    if token.is_empty() || session.info.sign_ups == SignUps::Closed {
+    if token.is_empty() || !session.info.accepts_invites() {
         return html! {
             <Page title="Invite" narrow=true>
                 <PageHeader title="This invite doesn't work" subtitle={if token.is_empty() {
@@ -62,9 +62,7 @@ pub fn Join() -> Html {
             <Card>
                 <Stack>
                     <Text>{ "We won't ask for your name or email. The person who invited you will see that the invite was used, but not which account is yours." }</Text>
-                    <Cluster><Button variant={ButtonVariant::Primary} size={Size::Large} icon={icons::USER_PLUS} loading={door.trying.is_some()}
-                        on_click={door.enter.reform(move |_: MouseEvent| Entry::Create(start.clone()))}>{ "Create my account" }</Button></Cluster>
-                    <NoPassword />
+                    <JoinButtons door={door.clone()} {start} allowed={Callback::from(|sign_ups| sign_ups != SignUps::Closed)} />
                 </Stack>
             </Card>
         </Page>

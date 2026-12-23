@@ -56,12 +56,15 @@ features = [
     "HtmlCanvasElement",
     "HtmlElement",
     "HtmlImageElement",
+    "History",
     "Location",
     "Navigator",
     "PublicKeyCredential",
     "PublicKeyCredentialCreationOptions",
     "PublicKeyCredentialRequestOptions",
+    "Storage",
     "Url",
+    "UrlSearchParams",
     "Window",
 ]
 

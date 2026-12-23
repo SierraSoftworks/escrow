@@ -23,6 +23,8 @@ escrow-proof = { path = "escrow-proof" }
 # ---- async / web ----
 actix-multipart = { version = "0.8.2", default-features = false }
 actix-web = { version = "4.20.0", default-features = false, features = ["macros", "cookies", "compress-gzip"] }
+# The same one that telemetry uses, so it brings in nothing new.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
 futures-util = { version = "0.3", default-features = false, features = ["std", "async-await-macro"] }
 tokio = { version = "1.53.1", features = ["rt", "macros", "signal", "sync", "time"] }
 url = "2"
@@ -41,6 +43,7 @@ hex = "0.4.3"
 hmac = { version = "0.13.0", features = ["zeroize"] }
 sha2 = "0.11.0"
 subtle = "2.6"
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs"] }
 # Pure Rust, so cross-builds need no OpenSSL. `serde_relaxed` accepts the credential JSON that
 # browsers really send, and `custom` lets us rebuild a stored credential.
 webauthn_rp = { version = "0.3.0", features = ["custom", "serde_relaxed"] }
