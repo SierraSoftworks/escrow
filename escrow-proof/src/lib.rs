@@ -20,6 +20,7 @@
 //!
 //! This crate performs no I/O and builds for `wasm32-unknown-unknown`.
 
+mod card;
 mod key_file;
 mod proof;
 mod reference;
@@ -29,6 +30,7 @@ mod text;
 mod wordlist;
 mod words;
 
+pub use card::Card;
 pub use key_file::{KeyFile, KeyFileError};
 pub use proof::{Proof, ProofError, Prover, prove, verify};
 pub use reference::{Reference, ReferenceError};

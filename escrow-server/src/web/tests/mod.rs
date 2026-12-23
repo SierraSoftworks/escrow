@@ -3,6 +3,7 @@
 mod accounts;
 mod authenticator;
 mod escrows;
+mod previews;
 mod sign_ups;
 mod single_sign_on;
 

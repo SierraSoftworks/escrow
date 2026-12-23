@@ -6,6 +6,7 @@ mod escrows;
 mod extract;
 mod identities;
 mod invites;
+mod preview;
 mod submission;
 #[cfg(test)]
 mod tests;
@@ -37,6 +38,9 @@ const MAX_JSON: usize = 64 * 1024;
 /// Each upload is held in memory while it is encrypted, so only a few run at once.
 const UPLOADS: usize = 4;
 
+/// Drawing a picture keeps a processor busy, so leave some for everything else.
+const PICTURES: usize = 2;
+
 /// Everything a request handler needs.
 pub struct App {
     pub config: Config,
@@ -47,8 +51,10 @@ pub struct App {
     pub setup: Setup,
     sign_in_limit: Limiter,
     lookup_limit: Limiter,
+    preview_limit: Limiter,
     sign_up_limit: Limiter,
     uploads: Semaphore,
+    pictures: Semaphore,
 }
 
 impl App {
@@ -113,9 +119,11 @@ impl App {
             setup: Setup::prepare(&server.setup_token(), db.has_users().await?)?,
             sign_in_limit: Limiter::new(20, Duration::from_secs(3)),
             lookup_limit: Limiter::new(60, Duration::from_secs(1)),
+            preview_limit: Limiter::new(60, Duration::from_secs(1)),
             // A household or an office can join together, but one person can't make a crowd.
             sign_up_limit: Limiter::new(10, Duration::from_secs(10 * 60)),
             uploads: Semaphore::new(UPLOADS),
+            pictures: Semaphore::new(PICTURES),
             db,
             secrets,
             config,
@@ -242,6 +250,9 @@ fn routes(config: &mut web::ServiceConfig, app: web::Data<App>) {
                         .add(("cross-origin-opener-policy", "same-origin")),
                 )
                 .route("/robots.txt", web::get().to(ui::robots))
+                .route("/p/{words}", web::get().to(preview::page))
+                .route("/p/{words}/{proof}", web::get().to(preview::page))
+                .route("/preview/{words}.png", web::get().to(preview::picture))
                 .default_service(web::get().to(ui::serve)),
         );
 }

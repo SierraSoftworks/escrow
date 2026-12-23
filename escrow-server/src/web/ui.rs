@@ -62,11 +62,22 @@ pub async fn serve(request: HttpRequest) -> HttpResponse {
         {
             HttpResponse::NotFound().finish()
         }
-        _ => HttpResponse::Ok()
-            .content_type(ContentType::html())
-            .insert_header((header::CACHE_CONTROL, "no-cache"))
-            .insert_header((header::CONTENT_SECURITY_POLICY, PAGE.policy.as_str()))
-            .body(PAGE.html),
+        _ => page(""),
+    }
+}
+
+/// The page, with `tags` added to its head.
+pub fn page(tags: &str) -> HttpResponse {
+    let mut response = HttpResponse::Ok();
+    response
+        .content_type(ContentType::html())
+        .insert_header((header::CACHE_CONTROL, "no-cache"))
+        .insert_header((header::CONTENT_SECURITY_POLICY, PAGE.policy.as_str()));
+    match PAGE.html.split_once("</head>") {
+        Some((head, rest)) if !tags.is_empty() => {
+            response.body(format!("{head}{tags}</head>{rest}"))
+        }
+        _ => response.body(PAGE.html),
     }
 }
 
@@ -91,11 +102,12 @@ fn asset(path: &str, contents: &'static [u8]) -> HttpResponse {
         .body(contents)
 }
 
-/// Links are for the people they were sent to, not for search engines.
+/// Links are for the people they were sent to, not for search engines. Some apps won't show a
+/// preview of a page that is off limits here, so those pages say `noindex` instead.
 pub async fn robots() -> HttpResponse {
     HttpResponse::Ok()
         .content_type(ContentType::plaintext())
-        .body("User-agent: *\nDisallow: /\n")
+        .body("User-agent: *\nAllow: /p/\nAllow: /preview/\nDisallow: /\n")
 }
 
 #[cfg(test)]
