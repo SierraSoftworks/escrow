@@ -10,7 +10,7 @@ use yewi::prelude::*;
 use crate::api::{self, Result};
 use crate::browser::{blob, describe_size, save};
 use crate::check::picture_type;
-use crate::components::{Loader, use_load};
+use crate::components::{Loader, small, use_load};
 
 /// More text than this is only offered as a download, because it would make the page slow.
 const MAX_SHOWN_TEXT: usize = 256 * 1024;
@@ -83,7 +83,7 @@ pub fn ContentsView(props: &ContentsProps) -> Html {
                     <Text><b>{ name }</b>{ format!(" ({})", describe_size(props.original.size)) }</Text>
                     <Button icon={icons::DOWNLOAD} on_click={download}>{ "Save file" }</Button>
                 </Cluster>
-                <Text size={TextSize::Sm} color={TextColor::Muted}>{ "The name was chosen by whoever sealed it, and isn't part of the seal. Only open files from people you trust." }</Text>
+                { small("The name was chosen by whoever sealed it, and isn't part of the seal. Only open files from people you trust.") }
             }
         </Stack>
     }

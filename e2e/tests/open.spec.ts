@@ -15,7 +15,8 @@ test("anyone can join an open site, once it is set up", async ({ browser, page, 
   const problems = watch(stranger);
   await addPasskeyDevice(stranger);
   await stranger.goto(`${baseURL}/`);
-  await stranger.getByRole("link", { name: "Sign in or join" }).click();
+  await stranger.getByRole("link", { name: "Sign in" }).click();
+  await stranger.getByRole("radio", { name: "Create an account" }).check({ force: true });
   await stranger.getByRole("button", { name: "Create my account" }).click();
   await expect(stranger.getByText("You haven't sealed anything yet")).toBeVisible();
   await seal(stranger, { title: "Mine", text: "hello" });

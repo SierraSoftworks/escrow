@@ -1,66 +1,229 @@
-// yewi supplies nearly everything. This has Escrow's colour, and the few things that are its own.
+// yewi supplies nearly everything. This has Escrow's colour and type, and the few things that are
+// its own.
 
 :root {
   --yi-accent: light-dark(#a62a63, #e887b0);
+
+  --yi-heading-weight-4xl: 600;
+  --yi-heading-weight-3xl: 600;
+  --yi-heading-weight-2xl: 600;
+  --yi-heading-weight-xl: 600;
+
+  --yi-text-xs: 0.8125rem;
+  --yi-text-sm: 0.875rem;
+  --yi-text-md: 0.9375rem;
+  --yi-text-lg: 1.0625rem;
+  --yi-text-xl: 1.125rem;
 }
 
-.narrow {
-  max-inline-size: 760px;
+.yi-page-header {
+  --yi-page-header-title-size: 1.75rem;
+}
+
+.yi-text {
+  margin: 0;
+}
+
+.yi-field__hint,
+.yi-field__description {
+  font-size: 14px;
+}
+
+// ---- The page and the bar above it --------------------------------------------------------------
+
+$page: 1040px;
+
+.page {
+  max-inline-size: $page;
   margin-inline: auto;
+  padding-block: 16px 40px;
+
+  &--mid {
+    max-inline-size: 820px;
+  }
+
+  &--form {
+    max-inline-size: 640px;
+  }
 }
 
-.split {
+.bar {
+  --yi-icon-size: 20px;
+  padding-inline: max(16px, (100% - #{$page}) / 2) !important;
+
+  &__pages {
+    display: flex;
+    gap: 4px;
+    margin-inline-start: 8px;
+  }
+
+  &__page.yi-link {
+    padding: 6px 10px;
+    border-radius: 6px;
+    color: var(--yi-fg-muted);
+    font-weight: 500;
+    white-space: nowrap;
+
+    &:hover {
+      color: var(--yi-fg);
+      text-decoration: none;
+    }
+
+    &[aria-current] {
+      background: var(--yi-accent-soft);
+      color: var(--yi-accent-text);
+    }
+  }
+}
+
+// ---- Small pieces -------------------------------------------------------------------------------
+
+.title {
+  margin: 0;
+  font: 600 16px / 1.35 var(--yi-font-heading);
+  overflow-wrap: anywhere;
+
+  &--large {
+    font-size: 18px;
+  }
+}
+
+.dim {
+  color: var(--yi-fg-muted);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.block {
+  inline-size: 100%;
+}
+
+.stacked {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
-  gap: 20px;
-  align-items: start;
-}
+  gap: 8px;
+  min-inline-size: 0;
 
-.seal {
-  display: inline-block;
-  flex: none;
-  inline-size: 40px;
-  block-size: 40px;
-  border-radius: 14%;
-  overflow: hidden;
-  vertical-align: middle;
-
-  svg {
-    display: block;
-    inline-size: 100%;
-    block-size: 100%;
-  }
-
-  &--big {
-    inline-size: 144px;
-    block-size: 144px;
-  }
-
-  &--empty {
-    background: var(--yi-neutral-soft);
+  .yi-heading {
+    margin: 0;
   }
 }
 
-.named {
+.centred {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  text-align: center;
+}
+
+.between {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 20px 24px;
+  justify-content: space-between;
+  gap: 12px 20px;
+}
 
-  > .words {
-    flex: 1 1 200px;
+.inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.group {
+  display: grid;
+  gap: 12px;
+
+  .yi-heading {
+    margin: 0;
   }
 }
 
-.words {
-  max-inline-size: 15em;
-  font: 500 clamp(21px, 2.3vw, 28px) / 1.3 var(--yi-font-heading);
-  text-wrap: balance;
-  overflow-wrap: anywhere;
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 
-  &--empty {
-    font-size: 16px;
-    color: var(--yi-fg-muted);
+.lines {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  line-height: 1.5;
+
+  li {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .yi-icon {
+    --yi-icon-size: 20px;
+    flex: none;
+    margin-block-start: 2px;
+    color: var(--yi-accent-text);
+  }
+}
+
+.mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 40px;
+  block-size: 40px;
+  border-radius: 10px;
+  background: var(--yi-accent-soft);
+  color: var(--yi-accent-text);
+
+  .yi-icon {
+    inline-size: 20px;
+    block-size: 20px;
+  }
+
+  &--large {
+    inline-size: 56px;
+    block-size: 56px;
+    border-radius: 50%;
+
+    .yi-icon {
+      inline-size: 28px;
+      block-size: 28px;
+    }
+  }
+}
+
+// A field with a button beside it.
+.ask {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+}
+
+.roomy {
+  > .yi-card__header {
+    padding: 24px 24px 0;
+  }
+
+  > .yi-card__body {
+    padding: 24px;
+  }
+
+  > .yi-card__footer {
+    padding: 16px 24px;
+  }
+}
+
+.tinted {
+  > .yi-card__body {
+    border-radius: inherit;
+    background: var(--yi-accent-soft);
+  }
+
+  &--ok > .yi-card__body {
+    background: var(--yi-ok-soft);
   }
 }
 
@@ -70,8 +233,10 @@
 }
 
 .message {
-  font-size: 15px;
-  line-height: 1.65;
+  padding: 16px;
+  border-radius: 8px;
+  background: var(--yi-tone-1);
+  line-height: 1.6;
 
   b {
     font-weight: 600;
@@ -81,10 +246,11 @@
 }
 
 .content {
-  padding: 14px;
-  border-radius: 6px;
+  padding: 18px 20px;
+  border-radius: 8px;
   background: var(--yi-tone-1);
-  font: 14px / 1.6 var(--yi-font-mono);
+  font-size: 17px;
+  line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -93,12 +259,627 @@
   display: block;
   max-inline-size: 100%;
   max-block-size: 70vh;
-  border-radius: 6px;
+  border-radius: 8px;
 }
 
-@media (max-width: 700px) {
-  .wide {
-    display: none;
+// ---- Seals --------------------------------------------------------------------------------------
+
+.seal {
+  display: inline-block;
+  flex: none;
+  inline-size: var(--size);
+  block-size: var(--size);
+  border-radius: 14%;
+  overflow: hidden;
+  vertical-align: middle;
+
+  > svg:not(.yi-icon) {
+    display: block;
+    inline-size: 100%;
+    block-size: 100%;
+  }
+
+  &--small {
+    --size: 36px;
+  }
+
+  &--row {
+    --size: 52px;
+  }
+
+  &--medium {
+    --size: 84px;
+  }
+
+  &--large {
+    --size: 136px;
+  }
+
+  &--huge {
+    --size: 216px;
+  }
+
+  &--empty {
+    --yi-icon-size: 28px;
+    display: grid;
+    place-items: center;
+    border: 2px dashed var(--yi-line-strong);
+    color: var(--yi-fg-subtle);
+  }
+}
+
+.words {
+  max-inline-size: 13em;
+  font: 600 22px / 1.35 var(--yi-font-heading);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+
+  &--large {
+    font-size: 27px;
+  }
+
+  &--small {
+    font-size: 15px;
+  }
+}
+
+.named {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+
+// ---- Rows, on My seals and the account page -----------------------------------------------------
+
+.row,
+.waiting {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+
+  > .yi-icon {
+    --yi-icon-size: 18px;
+    flex: none;
+    color: var(--yi-fg-subtle);
+  }
+
+  &__text {
+    display: grid;
+    flex: 1;
+    gap: 3px;
+    min-inline-size: 0;
+  }
+
+  // The whole row opens it, although only the title is a link.
+  &__link.yi-link::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+  }
+
+  &:has(&__link):hover {
+    background: var(--yi-tone-1);
+  }
+}
+
+.row {
+  padding: 14px 20px;
+
+  & + & {
+    border-block-start: 1px solid var(--yi-line);
+  }
+
+  &__do {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 12px;
+
+    &:empty {
+      display: none;
+    }
+  }
+
+  &__date {
+    min-inline-size: 124px;
+    text-align: end;
+  }
+}
+
+.waiting {
+  flex-wrap: wrap;
+  gap: 16px 20px;
+  padding: 20px;
+  border-radius: inherit;
+
+  &__text {
+    flex: 1 1 180px;
+  }
+
+  // Above the link that covers the row.
+  &__do {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    gap: 8px;
+  }
+}
+
+// ---- Welcome ------------------------------------------------------------------------------------
+
+.hero {
+  padding-block-start: 24px;
+
+  &__title.yi-heading {
+    margin: 0;
+    font-size: clamp(32px, 4.4vw, 48px);
+    font-weight: 600;
+    line-height: 1.12;
+    text-wrap: balance;
+  }
+
+  &__lead {
+    max-inline-size: 34em;
+    margin: 0;
+    color: var(--yi-fg-muted);
+    font-size: 18px;
+    line-height: 1.55;
+    text-wrap: pretty;
+  }
+}
+
+.step > .yi-card__body {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 24px;
+
+  .yi-heading {
+    margin: 0;
+  }
+}
+
+.stage {
+  display: grid;
+  place-items: center;
+  block-size: 150px;
+  margin-block-end: 12px;
+  border-radius: 8px;
+  background: var(--yi-tone-1);
+
+  &__note {
+    padding: 14px 18px;
+    border-radius: 6px;
+    background: var(--yi-surface);
+    box-shadow: var(--yi-shadow-card);
+  }
+
+  .named {
+    gap: 14px;
+  }
+
+  .words {
+    max-inline-size: 7.5em;
+    font-size: 17px;
+  }
+}
+
+// ---- A card in two halves -----------------------------------------------------------------------
+
+.split-card {
+  max-inline-size: 900px;
+  margin: 24px auto 0;
+  overflow: hidden;
+
+  > .yi-card__body {
+    display: grid;
+    grid-template-columns: 1fr 1.1fr;
+    min-block-size: 480px;
+  }
+
+  &__aside,
+  &__main {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 24px;
+    min-inline-size: 0;
+    padding: 40px;
+
+    .yi-heading {
+      margin: 0;
+    }
+  }
+
+  &__aside {
+    background: var(--yi-accent-soft);
+  }
+}
+
+// ---- Making a seal ------------------------------------------------------------------------------
+
+.choices {
+  border: 1px solid var(--yi-line);
+  border-radius: 8px;
+}
+
+.choice {
+  & + & {
+    border-block-start: 1px solid var(--yi-line);
+  }
+
+  &__line {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    inline-size: 100%;
+    padding: 14px 16px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+
+    &:focus-visible {
+      outline: 2px solid var(--yi-accent);
+      outline-offset: -2px;
+    }
+
+    > .yi-icon {
+      flex: none;
+      inline-size: 22px;
+      block-size: 22px;
+      color: var(--yi-accent-text);
+    }
+
+    b {
+      font-weight: 600;
+    }
+  }
+
+  &__change {
+    color: var(--yi-accent-text);
+    font-weight: 500;
+  }
+
+  &__more {
+    padding: 0 16px 16px;
+  }
+}
+
+.seal-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  inline-size: 100%;
+
+  .seal--empty {
+    --yi-icon-size: 22px;
+  }
+
+  .title {
+    color: var(--yi-fg);
+  }
+
+  .words {
+    max-inline-size: none;
+    color: var(--yi-fg-muted);
+    font: 14px / 1.5 var(--yi-font-body, inherit);
+  }
+}
+
+.chosen {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  border: 1px solid var(--yi-line);
+  border-radius: 8px;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  align-items: stretch;
+  gap: 24px;
+
+  > :first-child > .yi-card__body {
+    display: grid;
+    place-content: center;
+    box-sizing: border-box;
+    block-size: 100%;
+  }
+}
+
+.qr {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+
+  > :first-child {
+    flex: none;
+  }
+}
+
+.story {
+  display: grid;
+  gap: 14px;
+  padding-block: 8px 12px;
+}
+
+// ---- Checking something -------------------------------------------------------------------------
+
+.versus {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 16px;
+
+  &__sign {
+    display: grid;
+    align-self: center;
+    justify-self: center;
+    place-items: center;
+    inline-size: 56px;
+    block-size: 56px;
+    border-radius: 50%;
+    background: var(--yi-surface);
+    box-shadow: var(--yi-shadow-card);
+    color: var(--yi-fg-subtle);
+
+    .yi-icon {
+      inline-size: 28px;
+      block-size: 28px;
+    }
+  }
+
+  // Both pictures stay level, whether or not there is one yet.
+  .centred {
+    min-block-size: 220px;
+  }
+}
+
+.answer {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 20px;
+  border-radius: 10px;
+  line-height: 1.5;
+
+  > .yi-icon {
+    flex: none;
+    inline-size: 30px;
+    block-size: 30px;
+  }
+
+  b {
+    display: block;
+    font: 600 20px / 1.35 var(--yi-font-heading);
+  }
+
+  .yi-button {
+    margin-block-start: 14px;
+  }
+}
+
+.is-waiting {
+  background: var(--yi-tone-1);
+  color: var(--yi-fg-muted);
+
+  b {
+    font-size: 16px;
+  }
+}
+
+.is-info {
+  background: var(--yi-info-soft);
+  color: var(--yi-info);
+}
+
+.is-danger {
+  background: var(--yi-danger-soft);
+  color: var(--yi-danger);
+}
+
+.is-warn {
+  background: var(--yi-warn-soft);
+  color: var(--yi-warn);
+}
+
+.versus__sign.is-same,
+.is-same {
+  background: var(--yi-ok);
+  color: var(--yi-on-solid);
+}
+
+.versus__sign.is-different,
+.is-different {
+  background: var(--yi-danger);
+  color: var(--yi-on-solid);
+}
+
+// ---- A page that says one thing ------------------------------------------------------------------
+
+.notice {
+  margin-block-start: 24px;
+
+  .yi-heading {
+    margin: 0;
+  }
+
+  &__text {
+    max-inline-size: 30em;
+    color: var(--yi-fg-muted);
+    line-height: 1.55;
+    text-wrap: balance;
+  }
+}
+
+.lost {
+  max-inline-size: 460px;
+  margin: 28px auto 8px;
+}
+
+// ---- Phones -------------------------------------------------------------------------------------
+
+@media (max-width: 760px) {
+  .page {
+    padding-block: 4px 24px;
+  }
+
+  .bar__pages {
+    gap: 0;
+    margin-inline-start: 0;
+  }
+
+  .bar__page.yi-link {
+    padding-inline: 8px;
+  }
+
+  // Only its icon shows, but it keeps its name for screen readers.
+  .bar__new span {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  // A page's button sits beside its title when that is all there is.
+  .yi-page-header:not(:has(.yi-page-header__subtitle, .yi-page-header__meta)) {
+    .yi-page-header__row {
+      display: flex;
+      flex-wrap: nowrap;
+    }
+
+    .yi-page-header__heading {
+      flex: 1 1 0;
+    }
+
+    .yi-page-header__actions {
+      order: 0;
+      align-self: center;
+    }
+  }
+
+  .hero {
+    padding-block-start: 8px;
+  }
+
+  .ask,
+  .pair,
+  .versus {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .versus {
+    gap: 12px;
+
+    .centred {
+      min-block-size: 0;
+    }
+  }
+
+  .split-card {
+    margin-block-start: 0;
+
+    > .yi-card__body {
+      grid-template-columns: minmax(0, 1fr);
+      min-block-size: 0;
+    }
+
+    &__aside,
+    &__main {
+      gap: 18px;
+      padding: 24px;
+    }
+
+    &__aside > .seal {
+      display: none;
+    }
+  }
+
+  .seal--huge {
+    --size: 180px;
+  }
+
+  .named {
+    gap: 16px;
+
+    .seal--large {
+      --size: 96px;
+    }
+
+    .words {
+      font-size: 18px;
+    }
+  }
+
+  .stage .words {
+    font-size: 16px;
+  }
+
+  .row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 10px 14px;
+    padding: 14px;
+
+    > .yi-icon {
+      display: none;
+    }
+
+    &__do {
+      grid-column: 2;
+    }
+
+    &__date {
+      min-inline-size: 0;
+    }
+  }
+
+  .waiting {
+    &__text {
+      flex-basis: 140px;
+    }
+
+    > .yi-icon {
+      display: none;
+    }
+
+    &__do {
+      inline-size: 100%;
+
+      > * {
+        flex: 1;
+      }
+    }
+  }
+
+  .seal-bar {
+    flex-wrap: wrap;
+
+    > .yi-button {
+      inline-size: 100%;
+    }
+  }
+
+  .qr {
+    align-items: flex-start;
+  }
+
+  .chosen {
+    flex-wrap: wrap;
+
+    .row__text {
+      flex: 1 1 140px;
+    }
   }
 }
 

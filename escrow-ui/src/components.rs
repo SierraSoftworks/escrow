@@ -5,13 +5,15 @@ use std::ops::Deref;
 use std::rc::Rc;
 
 use escrow_api::Problem;
-use escrow_proof::{Detail, KeyFile, Proof, Salt, SealArt, Words};
+use escrow_proof::{Detail, KeyFile, Proof, Reference, ReferenceError, Salt, SealArt, Words};
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
+use yew_router::prelude::use_navigator;
 use yewi::prelude::*;
 
 use crate::app::Route;
 use crate::browser::{origin, save};
+use crate::passkey::DECLINED;
 
 /// Something from the server that pages pass around. Two are the same only if they came from the
 /// same answer.
@@ -116,25 +118,45 @@ where
     }
 }
 
+/// How big to draw a seal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SealSize {
+    Small,
+    Row,
+    Medium,
+    Large,
+    Huge,
+}
+
+impl SealSize {
+    fn class(self) -> &'static str {
+        match self {
+            Self::Small => "seal--small",
+            Self::Row => "seal--row",
+            Self::Medium => "seal--medium",
+            Self::Large => "seal--large",
+            Self::Huge => "seal--huge",
+        }
+    }
+}
+
 #[derive(Properties, PartialEq)]
 pub struct SealProps {
     pub proof: Option<Proof>,
-    #[prop_or_default]
-    pub big: bool,
+    pub size: SealSize,
 }
 
-/// The coloured picture of a proof.
+/// The coloured picture of a proof, or the place where it will be.
 #[component]
 pub fn Seal(props: &SealProps) -> Html {
-    let class = classes!("seal", props.big.then_some("seal--big"));
+    let class = classes!("seal", props.size.class());
     let Some(proof) = &props.proof else {
-        return html! { <span class={classes!(class, "seal--empty")} aria-hidden="true"></span> };
+        return html! { <span class={classes!(class, "seal--empty")} aria-hidden="true"><Icon icon={icons::STAMP} /></span> };
     };
     let art = SealArt::new(proof);
-    let detail = if props.big {
-        Detail::Full
-    } else {
-        Detail::Small
+    let detail = match props.size {
+        SealSize::Small | SealSize::Row => Detail::Small,
+        _ => Detail::Full,
     };
     // The picture is drawn entirely by us, and has nothing in it that anybody typed.
     let svg = Html::from_html_unchecked(art.to_svg(detail).into());
@@ -143,27 +165,23 @@ pub fn Seal(props: &SealProps) -> Html {
     }
 }
 
-#[derive(Properties, PartialEq)]
-pub struct SealNameProps {
-    pub proof: Option<Proof>,
-    /// Shown while there is no proof.
-    #[prop_or_default]
-    pub waiting: AttrValue,
+pub fn six_words(proof: Proof) -> Html {
+    html! { <div class="words">{ proof.words().spaced() }</div> }
 }
 
-/// A seal's picture beside its six words.
-#[component]
-pub fn SealName(props: &SealNameProps) -> Html {
-    html! {
-        <div class="named">
-            <Seal big=true proof={props.proof} />
-            if let Some(proof) = &props.proof {
-                <div class="words">{ proof.words().spaced() }</div>
-            } else {
-                <div class="words words--empty">{ props.waiting.clone() }</div>
-            }
-        </div>
-    }
+/// Less important text, at the usual size.
+pub fn muted(text: impl Into<AttrValue>) -> Html {
+    html! { <Text tag={TextTag::P} color={TextColor::Muted}>{ text.into() }</Text> }
+}
+
+/// Less important text.
+pub fn small(text: impl Into<AttrValue>) -> Html {
+    html! { <Text tag={TextTag::P} size={TextSize::Sm} color={TextColor::Muted}>{ text.into() }</Text> }
+}
+
+/// The heading of part of a page, where it isn't a card's own title.
+pub fn subheading(text: impl Into<AttrValue>) -> Html {
+    html! { <Heading level={HeadingLevel::H2} size={TextSize::Xl}>{ text.into() }</Heading> }
 }
 
 pub fn short_link(words: Words) -> String {
@@ -215,7 +233,7 @@ pub fn Technical(props: &TechnicalProps) -> Html {
     let no_salt = |salt: &AttrValue| salt.as_str() == *Salt::NONE.expose_hex();
     let command = props.salt.as_ref().zip(props.command_for.as_ref());
     html! {
-        <Panel title="Technical details" collapsible=true collapsed=true class="no-print">
+        <Panel title="Technical details" collapsible=true collapsed=true fill={PanelFill::Plain} class="no-print">
             <Stack>
                 <DescriptionList>
                     if let Some(proof) = &props.proof {
@@ -249,11 +267,26 @@ pub struct ProblemProps {
 
 #[component]
 pub fn ProblemAlert(props: &ProblemProps) -> Html {
-    html! {
-        if let Some(problem) = &props.problem {
+    match &props.problem {
+        None => Html::default(),
+        // They closed it themselves, so nothing went wrong.
+        Some(problem) if problem.message == DECLINED => html! {
+            <Alert tone={Tone::Info}>{ problem.message.clone() }</Alert>
+        },
+        Some(problem) => html! {
             <Alert tone={Tone::Danger} title="That didn't work">{ problem.message.clone() }</Alert>
-        }
+        },
     }
+}
+
+/// How wide a page is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Width {
+    #[default]
+    Wide,
+    Middle,
+    /// For something to read or fill in from top to bottom.
+    Form,
 }
 
 #[derive(Properties, PartialEq)]
@@ -263,7 +296,7 @@ pub struct PageProps {
     /// For the browser's tab.
     pub title: AttrValue,
     #[prop_or_default]
-    pub narrow: bool,
+    pub width: Width,
 }
 
 #[component]
@@ -271,20 +304,175 @@ pub fn Page(props: &PageProps) -> Html {
     use_effect_with(props.title.clone(), |title| {
         crate::browser::set_title(title)
     });
+    let width = match props.width {
+        Width::Wide => None,
+        Width::Middle => Some("page--mid"),
+        Width::Form => Some("page--form"),
+    };
     html! {
-        <div class={classes!(props.narrow.then_some("narrow"))}>
+        <div class={classes!("page", width)}>
             <Stack gap={Space::Xl}>{ props.children.clone() }</Stack>
         </div>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct SplitCardProps {
+    /// What to expect, on the tinted side. It comes first on a phone.
+    pub aside: Html,
+    pub children: Html,
+}
+
+/// A card in two halves: a promise, and somewhere to act on it.
+#[component]
+pub fn SplitCard(props: &SplitCardProps) -> Html {
+    html! {
+        <Card flush=true class="split-card">
+            <div class="split-card__aside">{ props.aside.clone() }</div>
+            <div class="split-card__main">{ props.children.clone() }</div>
+        </Card>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct FileButtonProps {
+    pub on_files: Callback<Vec<SelectedFile>>,
+    pub children: Html,
+    #[prop_or_default]
+    pub variant: ButtonVariant,
+    #[prop_or_default]
+    pub icon: Option<IconData>,
+}
+
+/// Chooses a file without taking up the room of a [`FileDrop`].
+#[component]
+pub fn FileButton(props: &FileButtonProps) -> Html {
+    let input = use_node_ref();
+    let choose = {
+        let input = input.clone();
+        Callback::from(move |_: MouseEvent| {
+            if let Some(input) = input.cast::<web_sys::HtmlElement>() {
+                input.click();
+            }
+        })
+    };
+    html! {
+        <>
+            <Button variant={props.variant} icon={props.icon} on_click={choose}>{ props.children.clone() }</Button>
+            <div hidden=true><FileDrop on_files={props.on_files.clone()} input_ref={input} /></div>
+        </>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct NoticeProps {
+    pub title: AttrValue,
+    pub icon: IconData,
+    #[prop_or_default]
+    pub tone: Tone,
+    /// Tells people who can't see the page about it at once.
+    #[prop_or_default]
+    pub alert: bool,
+    /// What it means.
+    #[prop_or_default]
+    pub text: Html,
+    #[prop_or_default]
+    pub actions: Html,
+    /// Somewhere to put it right, below the rest.
+    #[prop_or_default]
+    pub children: Html,
+}
+
+/// A page that says one thing, usually that something is wrong.
+#[component]
+pub fn Notice(props: &NoticeProps) -> Html {
+    let mark = match props.tone {
+        Tone::Warn => Some("is-warn"),
+        Tone::Danger => Some("is-danger"),
+        _ => None,
+    };
+    html! {
+        <Page title={props.title.clone()} width={Width::Form}>
+            <Card class="roomy notice">
+                <div class="centred" role={props.alert.then_some("alert")}>
+                    <span class={classes!("mark", "mark--large", mark)}><Icon icon={props.icon} /></span>
+                    <Heading level={HeadingLevel::H1} size={TextSize::Xxl}>{ props.title.clone() }</Heading>
+                    if props.text != Html::default() { <div class="notice__text">{ props.text.clone() }</div> }
+                    if props.actions != Html::default() { <Cluster justify={Justify::Center} gap={Space::Sm}>{ props.actions.clone() }</Cluster> }
+                </div>
+                { props.children.clone() }
+            </Card>
+        </Page>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct LostProps {
+    pub title: AttrValue,
+    pub icon: IconData,
+    #[prop_or_default]
+    pub tone: Tone,
+    pub text: Html,
+    /// The words that led nowhere, so that a mistake in them can be put right.
+    #[prop_or_default]
+    pub tried: Option<Words>,
+}
+
+/// A link that leads nowhere, with somewhere to type its six words instead.
+#[component]
+pub fn Lost(props: &LostProps) -> Html {
+    let navigator = use_navigator().expect("pages are always inside a router");
+    let tried = props.tried;
+    let typed =
+        use_state(|| AttrValue::from(tried.map_or_else(String::new, |tried| tried.spaced())));
+    let problem = use_state(String::new);
+    let find = {
+        let (typed, problem) = (typed.clone(), problem.clone());
+        Callback::from(move |event: SubmitEvent| {
+            event.prevent_default();
+            match Reference::parse(&typed) {
+                Ok(reference) if tried == Some(reference.words()) => {
+                    problem.set("There's no seal with these words. Check each one.".into());
+                }
+                Ok(Reference::Proof(proof)) => navigator.push(&Route::FullPermalink {
+                    words: proof.words().to_string(),
+                    proof: proof.to_hex().to_string(),
+                }),
+                Ok(reference) => navigator.push(&Route::Permalink {
+                    words: reference.words().to_string(),
+                }),
+                Err(ReferenceError::Empty) => problem.set("Type the six words.".into()),
+                Err(err) => problem.set(err.to_string()),
+            }
+        })
+    };
+    html! {
+        <Notice title={props.title.clone()} icon={props.icon} tone={props.tone} text={props.text.clone()}>
+            <form class="lost" onsubmit={find}>
+                <Field label="Six words" hint="Small spelling mistakes are fine." error={field_error(&problem)}>
+                    <div class="ask">
+                        <TextInput size={Size::Large} autocomplete="off" value={(*typed).clone()} on_input={let typed = typed.clone(); move |text: String| typed.set(text.into())} />
+                        <Button size={Size::Large} kind={ButtonKind::Submit} variant={ButtonVariant::Primary}>{ "Find it" }</Button>
+                    </div>
+                </Field>
+            </form>
+        </Notice>
+    }
+}
+
+/// What a field shows for a mistake, which is nothing if there isn't one.
+pub fn field_error(text: &str) -> Html {
+    if text.is_empty() {
+        Html::default()
+    } else {
+        html! { { text.to_owned() } }
     }
 }
 
 #[component]
 pub fn NotFound() -> Html {
     html! {
-        <Page title="Not found" narrow=true>
-            <EmptyState title="There's nothing here" icon={icons::SEARCH} actions={html! {
-                <Button href={NavTarget::route(Route::Check)}>{ "Check something" }</Button>
-            }}>{ "Check that you copied the whole link." }</EmptyState>
-        </Page>
+        <Lost title="There's nothing here" icon={icons::SEARCH_X}
+            text={html! { { "Check that you copied the whole link, or type the six words." } }} />
     }
 }

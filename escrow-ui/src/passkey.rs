@@ -97,14 +97,14 @@ fn container() -> Result<CredentialsContainer> {
     Ok(container)
 }
 
+/// What to say when the browser's question went unanswered, which is often on purpose.
+pub const DECLINED: &str =
+    "That didn't finish. You may have closed it, or have no passkey for this site here.";
+
 /// Browsers give the same error whether somebody cancelled or had no passkey, so as not to tell a
 /// website which it was. This covers both.
 async fn answer(prompt: std::result::Result<Promise, JsValue>) -> Result<PublicKeyCredential> {
-    let declined = |_| {
-        problem(
-            "That didn't finish. You may have closed it, or have no passkey for this site here.",
-        )
-    };
+    let declined = |_| problem(DECLINED);
     JsFuture::from(prompt.map_err(declined)?)
         .await
         .map_err(|err| {

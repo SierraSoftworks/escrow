@@ -123,11 +123,10 @@ pub async fn remove_invite(id: i64) -> Result<()> {
     Ok(())
 }
 
-pub async fn escrows(before: Option<Proof>) -> Result<EscrowPage> {
-    match before {
-        Some(proof) => get(&format!("/escrows?before={proof}")).await,
-        None => get("/escrows").await,
-    }
+/// The account's own seals: those still sealed, or the rest.
+pub async fn escrows(sealed: bool, before: Option<Proof>) -> Result<EscrowPage> {
+    let before = before.map_or_else(String::new, |proof| format!("&before={proof}"));
+    get(&format!("/escrows?sealed={sealed}{before}")).await
 }
 
 pub async fn escrow(proof: Proof) -> Result<Escrow> {

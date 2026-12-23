@@ -54,7 +54,7 @@ pub async fn grant(
         {
             return Err(Failure::forbidden(
                 ProblemCode::Forbidden,
-                "That isn't the setup token. It is in the 'setup-token' file in the server's data folder.",
+                "That isn't the setup code. Copy it again from the file called “setup-token” in the server's data folder.",
             ));
         }
         Grant::First

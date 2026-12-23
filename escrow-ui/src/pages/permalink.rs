@@ -1,12 +1,15 @@
 use escrow_api::{Custody, Escrow, OriginalKind, Problem, ProblemCode, State};
-use escrow_proof::Reference;
+use escrow_proof::{Reference, Words};
+use jiff::Timestamp;
 use yew::prelude::*;
 use yewi::prelude::*;
 
 use crate::api::{self, problem};
 use crate::app::Route;
-use crate::browser::{date, exact_time};
-use crate::components::{Load, NotFound, Page, SealName, Technical, use_load};
+use crate::browser::{date_time, exact_time};
+use crate::components::{
+    Load, Lost, Page, Seal, SealSize, Technical, Width, six_words, small, use_load,
+};
 use crate::contents::{Contents, ContentsView, use_contents};
 
 #[derive(Properties, PartialEq)]
@@ -40,6 +43,7 @@ pub fn Permalink(props: &PermalinkProps) -> Html {
         None => props.words.clone(),
     };
     let found = use_load(link, find);
+    let tried = props.words.parse::<Words>().ok();
     let escrow = match &found.state {
         Load::Done(escrow) => Some(escrow.clone()),
         _ => None,
@@ -50,20 +54,15 @@ pub fn Permalink(props: &PermalinkProps) -> Html {
     let Some(escrow) = &escrow else {
         return match &found.state {
             Load::Failed(problem) if problem.code == ProblemCode::NotFound => html! {
-                <Page title="Not found" narrow=true>
-                    <EmptyState title="We can't find that seal" icon={icons::SEARCH} actions={html! {
-                        <Button href={NavTarget::route(Route::Check)}>{ "Type the six words" }</Button>
-                    }}>{ "Check that you copied the whole link." }</EmptyState>
-                </Page>
+                <Lost {tried} title="We can't find that seal" icon={icons::SEARCH_X}
+                    text={html! { { "Check that you copied the whole link, or type the six words." } }} />
             },
             Load::Failed(problem) if problem.code == ProblemCode::BadRequest => html! {
-                <Page title="Damaged link" narrow=true>
-                    <Alert tone={Tone::Danger} title="This link is damaged">{ problem.message.clone() }</Alert>
-                    <NotFound />
-                </Page>
+                <Lost title="This link is damaged" icon={icons::UNLINK} tone={Tone::Warn}
+                    text={html! { { "Part of it has been changed or cut off. Ask for it again, or type the six words." } }} />
             },
             Load::Failed(problem) => html! {
-                <Page title="Problem" narrow=true>
+                <Page title="Problem">
                     <ErrorState title="We can't show this seal" on_retry={found.reload.clone()}>{ problem.message.clone() }</ErrorState>
                 </Page>
             },
@@ -72,59 +71,44 @@ pub fn Permalink(props: &PermalinkProps) -> Html {
     };
 
     let proof = escrow.proof;
-    let sealed_on = date(escrow.created_at);
-    let ended_on = escrow.ended_at.map(date).unwrap_or_default();
+    let held = escrow.custody == Custody::Held;
     let check = |label: &'static str| {
         let target = NavTarget::route(Route::Check).query([("seal", proof.words().to_string())]);
         html! { <Cluster><Button icon={icons::SEARCH_CHECK} href={target}>{ label }</Button></Cluster> }
     };
-    let seal = |hint: &'static str| {
-        html! { <Card title="The seal" level={2} subtitle={hint}><SealName {proof} /></Card> }
-    };
-    let compare = "Were you given six words or a picture before? They should be the same as these.";
+    let at = |at: Option<Timestamp>| at.map(date_time).unwrap_or_default();
 
-    let body = match escrow.state {
+    let ending = match escrow.state {
         State::Sealed => html! {
-            <>
-                <Banner tone={Tone::Info} size={Size::Large} icon={icons::LOCK}>{ format!("Sealed on {sealed_on}. It hasn't been opened yet.") }</Banner>
-                { seal("Keep these words or a photo of the picture. If they're the same when the seal is opened, it's the same seal.") }
-                <Card title="What this tells you" level={2}><Stack gap={Space::Sm}>
-                    <span>{ "What's inside can't be changed without the seal changing too." }</span>
-                    if escrow.custody == Custody::Held {
-                        <span>{ "Escrow has the original and has checked that it matches." }</span>
-                    } else {
-                        <span>{ "Escrow doesn't have the original. Whoever sealed it is keeping it." }</span>
-                    }
+            <TimelineItem title="Not opened yet" marker={TimelineMarker::Ring} meta={if held { "Come back to this link to see it." } else { "Come back to this link to find out when it is." }}>
+                <div class="story">
                     if escrow.guessable {
-                        <span>{ "Anyone who has the original, or guesses it, can already check it." }</span>
+                        { small("Anyone who has the original, or guesses it, can already check it.") }
                     }
-                    <span>{ "Anyone can seal more than one answer and show you only the right one. Ask if there are others." }</span>
-                </Stack></Card>
-                { check("I've been sent the original") }
-            </>
+                    { check("I've been sent the original") }
+                </div>
+            </TimelineItem>
         },
-        State::Released => html! {
-            <>
-                { opened(&contents.state, escrow, &sealed_on, contents.reload.clone()) }
-                { seal(compare) }
-                if opening.is_some_and(|opening| opening.original.is_none()) {
-                    { check("Check what you were given") }
-                }
-            </>
-        },
+        State::Released => opened(
+            &contents.state,
+            escrow,
+            contents.reload.clone(),
+            check("Check what you were given"),
+        ),
         State::Withdrawn => html! {
-            <>
-                <Banner tone={Tone::Warn} size={Size::Large} icon={icons::CIRCLE_X}>{ format!("Withdrawn on {ended_on}. It was never opened.") }</Banner>
-                <Card>{ format!("It was sealed on {sealed_on}. Whoever sealed it decided not to show it, and Escrow deleted what it had.") }</Card>
-                { seal(compare) }
-            </>
+            <TimelineItem title="Withdrawn, and never opened" tone={Tone::Warn} icon={icons::CIRCLE_X} meta={at(escrow.ended_at)}>
+                <div class="story">{ small("Whoever sealed it decided not to show it, and Escrow deleted what it had.") }</div>
+            </TimelineItem>
         },
         State::Erased => html! {
             <>
-                <Banner tone={Tone::Neutral} size={Size::Large} icon={icons::LOCK_OPEN}>{ format!("Opened, and then deleted on {ended_on}.") }</Banner>
-                <Card>{ format!("It was sealed on {sealed_on}. {}", if escrow.guessable { "If you saved the original, you can still check it." } else { "If you saved the original and the key file, you can still check them." }) }</Card>
-                { seal(compare) }
-                { check("Check what you saved") }
+                <TimelineItem title="Opened" tone={Tone::Ok} icon={icons::LOCK_OPEN} meta={at(escrow.released_at)}><div class="story"></div></TimelineItem>
+                <TimelineItem title="Deleted" tone={Tone::Neutral} icon={icons::TRASH_2} meta={at(escrow.ended_at)}>
+                    <div class="story">
+                        { small(if escrow.guessable { "If you saved the original, you can still check it." } else { "If you saved the original and the key file, you can still check them." }) }
+                        { check("Check what you saved") }
+                    </div>
+                </TimelineItem>
             </>
         },
     };
@@ -134,9 +118,28 @@ pub fn Permalink(props: &PermalinkProps) -> Html {
     });
 
     html! {
-        <Page title={escrow.label.clone()} narrow=true>
-            <PageHeader title={escrow.label.clone()} subtitle="Escrow doesn't show who sealed this. Go by whoever sent you the link." />
-            { body }
+        <Page title={escrow.label.clone()} width={Width::Form}>
+            <PageHeader title={escrow.label.clone()} />
+            <Card class="roomy"><Timeline label="The story of this seal" run_off={TimelineRunOff::None}>
+                <TimelineItem title="Sealed" tone={Tone::Info} icon={icons::STAMP} meta={at(Some(escrow.created_at))}>
+                    <div class="story">
+                        <div class="named"><Seal {proof} size={SealSize::Large} />{ six_words(proof) }</div>
+                        { small("What's inside can't be changed without this picture and these words changing too.") }
+                        { small(if escrow.state == State::Sealed {
+                            "Keep them, or a photo of them. They'll be the same when it's opened."
+                        } else {
+                            "Were you given them before? They should be the same."
+                        }) }
+                    </div>
+                </TimelineItem>
+                if held {
+                    <TimelineItem title="Checked by Escrow" tone={Tone::Info} icon={icons::SHIELD_CHECK} meta="It was given the original, and it matches."><div class="story"></div></TimelineItem>
+                } else if opening.is_none_or(|opening| opening.original.is_none()) {
+                    <TimelineItem title="Kept by whoever sealed it" tone={Tone::Neutral} icon={icons::USER_ROUND} meta="Escrow wasn't given the original."><div class="story"></div></TimelineItem>
+                }
+                { ending }
+            </Timeline></Card>
+            { small("Someone can seal several answers and show you only the right one. Ask if there are others.") }
             <Technical {proof} link=true salt={opening.map(|opening| AttrValue::from(opening.salt.expose_hex().to_string()))} command_for={command_for.map(AttrValue::from)}>
                 <DescriptionItem term="Sealed at">{ exact_time(escrow.created_at) }</DescriptionItem>
                 if let Some(at) = escrow.released_at {
@@ -150,46 +153,72 @@ pub fn Permalink(props: &PermalinkProps) -> Html {
     }
 }
 
+/// How the story ends for a seal that is open.
 fn opened(
     contents: &Load<Option<Contents>>,
     escrow: &Escrow,
-    sealed_on: &str,
     retry: Callback<()>,
+    check: Html,
 ) -> Html {
     let original = escrow
         .opening
         .as_ref()
         .and_then(|opening| opening.original.as_ref());
-    let Some(original) = original else {
-        return html! {
-            <>
-                <Banner tone={Tone::Info} size={Size::Large} icon={icons::LOCK_OPEN}>{ format!("Sealed on {sealed_on}, and now open.") }</Banner>
-                <Card>{ "Escrow never had the original, so ask whoever sealed it to send it to you. Then you can check it here." }</Card>
-            </>
-        };
-    };
-    match contents {
-        Load::Failed(problem) => html! {
-            <ErrorState title="We couldn't get the original" on_retry={retry}>{ problem.message.clone() }</ErrorState>
-        },
-        Load::Done(contents) => match &**contents {
-            Some(contents) if contents.genuine => html! {
+    let (title, tone, icon, story) = match (original, contents) {
+        (None, _) => (
+            "Opened",
+            Tone::Ok,
+            icons::LOCK_OPEN,
+            html! {
                 <>
-                    <Banner tone={Tone::Ok} bold=true size={Size::Large} icon={icons::BADGE_CHECK}>{ format!("This is exactly what was sealed on {sealed_on}.") }</Banner>
-                    <Card><ContentsView original={original.clone()} bytes={contents.bytes.clone()} /></Card>
+                    { small("Escrow never had the original, so ask whoever sealed it to send it to you. Then you can check it here.") }
+                    { check }
                 </>
             },
-            Some(_) => html! {
-                <Alert tone={Tone::Danger} title="This isn't what was sealed">
-                    { "What this site sent doesn't match the seal, so we haven't shown it. Don't trust it, and ask whoever sealed it for the original." }
-                </Alert>
-            },
-            None => {
-                html! { <Loading label="Getting the original" layout={LoadingLayout::Block} /> }
-            }
+        ),
+        (_, Load::Failed(problem)) => (
+            "Opened",
+            Tone::Neutral,
+            icons::LOCK_OPEN,
+            html! { <ErrorState title="We couldn't get the original" size={Size::Small} on_retry={retry}>{ problem.message.clone() }</ErrorState> },
+        ),
+        (Some(original), Load::Done(contents)) => match &**contents {
+            Some(contents) if contents.genuine => (
+                "Opened, and exactly what was sealed",
+                Tone::Ok,
+                icons::BADGE_CHECK,
+                html! { <ContentsView original={original.clone()} bytes={contents.bytes.clone()} /> },
+            ),
+            Some(_) => (
+                "Opened, but this isn't what was sealed",
+                Tone::Danger,
+                icons::CIRCLE_X,
+                html! {
+                    <Alert tone={Tone::Danger}>
+                        { "What this site sent doesn't match the seal, so we haven't shown it. Don't trust it, and ask whoever sealed it for the original." }
+                    </Alert>
+                },
+            ),
+            None => (
+                "Opened",
+                Tone::Neutral,
+                icons::LOCK_OPEN,
+                html! { <Loading label="Getting the original" /> },
+            ),
         },
-        Load::Loading => {
-            html! { <Loading label="Checking it on your device" layout={LoadingLayout::Block} /> }
-        }
+        (_, Load::Loading) => (
+            "Opened",
+            Tone::Neutral,
+            icons::LOCK_OPEN,
+            html! { <Loading label="Checking it on your device" /> },
+        ),
+    };
+    // The answer comes after the page does, so it is said aloud when it is there.
+    let ready = matches!(contents, Load::Done(contents) if contents.is_some());
+    html! {
+        <TimelineItem {title} {tone} {icon} meta={escrow.released_at.map(date_time).unwrap_or_default()}>
+            <VisuallyHidden attrs={attrs! { "role" => "status" }}>{ if ready { title } else { "" } }</VisuallyHidden>
+            <div class="story">{ story }</div>
+        </TimelineItem>
     }
 }

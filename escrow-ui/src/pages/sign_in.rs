@@ -1,4 +1,5 @@
-use escrow_api::{Problem, SignUps, StartRegistration, StartSingleSignOn};
+use escrow_api::{Problem, ProblemCode, SignUps, StartRegistration, StartSingleSignOn};
+use escrow_proof::{Salt, prove};
 use gloo_timers::future::TimeoutFuture;
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
@@ -6,7 +7,7 @@ use yew_router::prelude::Redirect;
 use yewi::prelude::*;
 
 use crate::app::{Route, use_session};
-use crate::components::{Page, ProblemAlert};
+use crate::components::{Page, ProblemAlert, Seal, SealSize, SplitCard, field_error, muted, small};
 use crate::{passkey, sso};
 
 /// The page at `/sign-in`, which moves on once there is an account.
@@ -78,21 +79,23 @@ pub fn use_door() -> Door {
 }
 
 #[derive(Properties, PartialEq)]
-pub struct SsoButtonProps {
+pub struct DoorButtonProps {
     pub door: Door,
     pub entry: Entry,
+    pub icon: IconData,
     #[prop_or_default]
-    pub size: Size,
+    pub variant: ButtonVariant,
     pub children: Html,
 }
 
-/// Goes to the identity provider.
+/// One way in, which waits while another is being tried.
 #[component]
-pub fn SsoButton(props: &SsoButtonProps) -> Html {
+pub fn DoorButton(props: &DoorButtonProps) -> Html {
     let (door, entry) = (&props.door, props.entry.clone());
     let trying = door.trying.as_ref();
     html! {
-        <Button icon={icons::LOG_IN} size={props.size} loading={trying == Some(&entry)} disabled={trying.is_some_and(|other| *other != entry)}
+        <Button class="block" size={Size::Large} variant={props.variant} icon={props.icon}
+            loading={trying == Some(&entry)} disabled={trying.is_some_and(|other| *other != entry)}
             on_click={door.enter.reform(move |_: MouseEvent| entry.clone())}>{ props.children.clone() }</Button>
     }
 }
@@ -115,20 +118,17 @@ pub fn JoinButtons(props: &JoinButtonsProps) -> Html {
     let sso = info
         .single_sign_on
         .filter(|sso| props.allowed.emit(sso.sign_ups));
-    let create = Entry::Create(start.clone());
-    let trying = door.trying.as_ref();
     html! {
         <>
-            <Cluster>
+            <Stack>
                 if passkey {
-                    <Button variant={ButtonVariant::Primary} icon={icons::USER_PLUS} loading={trying == Some(&create)} disabled={trying.is_some_and(|other| *other != create)}
-                        on_click={door.enter.reform({ let create = create.clone(); move |_: MouseEvent| create.clone() })}>{ "Create my account" }</Button>
+                    <DoorButton door={door.clone()} entry={Entry::Create(start.clone())} icon={icons::USER_PLUS} variant={ButtonVariant::Primary}>{ "Create my account" }</DoorButton>
                 }
                 if let Some(sso) = &sso {
-                    <SsoButton door={door.clone()} entry={Entry::Sso(StartSingleSignOn { create: Some(start) })}>{ format!("Create it with {}", sso.name) }</SsoButton>
+                    <DoorButton door={door.clone()} entry={Entry::Sso(StartSingleSignOn { create: Some(start) })} icon={icons::LOG_IN}>{ format!("Create it with {}", sso.name) }</DoorButton>
                 }
-            </Cluster>
-            if passkey { <NoPassword /> }
+                if passkey { { small("Your device will ask for your face, fingerprint or PIN. That's how you get in.") } }
+            </Stack>
             if let Some(sso) = sso { <AboutSso name={sso.name} /> }
         </>
     }
@@ -144,96 +144,145 @@ struct AboutSsoProps {
 fn AboutSso(props: &AboutSsoProps) -> Html {
     let name = &props.name;
     html! {
-        <Text size={TextSize::Sm} color={TextColor::Muted}>{ format!("If you use {name}, it will know that you use this site. We don't ask it for your name or email, but the people who run this site and {name} could work out which account is yours.") }</Text>
+        <Panel title={format!("What {name} can see")} collapsible=true collapsed=true fill={PanelFill::Plain}>
+            { format!("{name} will know that you use this site. We don't ask it for your name or email, but the people who run this site and {name} could work out which account is yours.") }
+        </Panel>
     }
+}
+
+/// What to expect, for the side of a card where people sign in or join.
+pub fn promise() -> Html {
+    let example = prove(&Salt::from_bytes([3; 32]), b"Seal it now, show it later");
+    let line = |icon: IconData, text: &'static str| html! { <li><Icon {icon} /><span>{ text }</span></li> };
+    html! {
+        <>
+            <Seal proof={example} size={SealSize::Large} />
+            <Heading level={HeadingLevel::H2} size={TextSize::Xxl}>{ "Seal it now, show it later" }</Heading>
+            <ul class="lines">
+                { line(icons::KEY_ROUND, "No password to remember") }
+                { line(icons::EYE_OFF, "We don't ask for your name or email") }
+                { line(icons::SMARTPHONE, "Add a second device later, so you can't get locked out") }
+            </ul>
+        </>
+    }
+}
+
+/// The title of a card where people sign in or join.
+pub fn card_title(text: impl Into<AttrValue>) -> Html {
+    html! { <Heading level={HeadingLevel::H1} size={TextSize::Xxxl}>{ text.into() }</Heading> }
 }
 
 #[component]
 pub fn SignIn() -> Html {
     let session = use_session();
     let door = use_door();
-    let token = use_state(String::new);
-
-    let sso = session.info.single_sign_on.clone();
+    let new_here = use_state(|| false);
 
     if session.info.setup_required {
-        let with_sso = Entry::Sso(StartSingleSignOn {
-            create: Some(StartRegistration {
-                setup_token: Some(token.trim().to_owned()),
-                ..Default::default()
-            }),
-        });
-        let on_submit = {
-            let token = token.clone();
-            door.enter.reform(move |event: SubmitEvent| {
-                event.prevent_default();
-                Entry::Create(StartRegistration {
-                    setup_token: Some(token.trim().to_owned()),
-                    ..Default::default()
-                })
-            })
-        };
-        return html! {
-            <Page title="Set up" narrow=true>
-                <PageHeader title="Set up Escrow" subtitle="You're the first one here. Make your account, which will be in charge of this site." />
-                <Card>
-                    <form onsubmit={on_submit}><Stack>
-                        <ProblemAlert problem={door.problem.clone()} />
-                        <Field label="Setup code" hint="It's in the file called “setup-token” in the server's data folder.">
-                            <TextInput mono=true autocomplete="off" value={(*token).clone()} on_input={let token = token.clone(); move |text| token.set(text)} />
-                        </Field>
-                        <Cluster>
-                            <Button kind={ButtonKind::Submit} variant={ButtonVariant::Primary} icon={icons::USER_PLUS} loading={matches!(door.trying, Some(Entry::Create(_)))} disabled={token.trim().is_empty() || matches!(door.trying, Some(Entry::Sso(_)))}>{ "Create my account" }</Button>
-                            if let Some(sso) = &sso {
-                                if !token.trim().is_empty() {
-                                    <SsoButton door={door.clone()} entry={with_sso}>{ format!("Create it with {}", sso.name) }</SsoButton>
-                                }
-                            }
-                        </Cluster>
-                        <Text size={TextSize::Sm} color={TextColor::Muted}>{ "There's no password. Your device will ask for your face, fingerprint or PIN." }</Text>
-                    </Stack></form>
-                </Card>
-            </Page>
-        };
+        return html! { <SetUp /> };
     }
-
-    let new_here = match () {
-        () if session.info.is_open() => html! {
-            <Card title="New here?" level={2}>
-                <Stack>
-                    <Text>{ "Make an account in a few seconds. We won't ask for your name or email." }</Text>
-                    <JoinButtons door={door.clone()} start={StartRegistration::default()} allowed={Callback::from(|sign_ups| sign_ups == SignUps::Open)} />
-                </Stack>
-            </Card>
-        },
-        () if session.info.accepts_invites() => html! {
-            <Text size={TextSize::Sm} color={TextColor::Muted}>{ "New here? You need an invite link from the person who runs this site." }</Text>
-        },
-        () => Html::default(),
+    let sso = session.info.single_sign_on.clone();
+    let open = session.info.is_open();
+    let switch = {
+        let new_here = new_here.clone();
+        Callback::from(move |value: AttrValue| new_here.set(value == "new"))
     };
     html! {
-        <Page title="Sign in" narrow=true>
-            <PageHeader title="Sign in to Escrow" subtitle={if sso.is_some() { "There's no password to remember." } else { "There's no password, and we don't ask who you are." }} />
-            <ProblemAlert problem={door.problem.clone()} />
-            <Card>
-                <Stack>
-                    <Cluster><Button variant={ButtonVariant::Primary} size={Size::Large} icon={icons::FINGERPRINT_PATTERN} loading={door.trying == Some(Entry::SignIn)} disabled={matches!(door.trying, Some(Entry::Create(_) | Entry::Sso(_)))}
-                        on_click={door.enter.reform(|_: MouseEvent| Entry::SignIn)}>{ "Sign in with face, fingerprint or PIN" }</Button></Cluster>
-                    if let Some(sso) = &sso {
-                        <Cluster><SsoButton door={door.clone()} size={Size::Large} entry={Entry::Sso(StartSingleSignOn::default())}>{ format!("Sign in with {}", sso.name) }</SsoButton></Cluster>
+        <Page title="Sign in">
+            <SplitCard aside={promise()}>
+                { card_title("Welcome") }
+                if open {
+                    <SegmentedControl value={if *new_here { "new" } else { "in" }} on_change={switch} block=true label="Sign in or create an account">
+                        <Segment value="in">{ "Sign in" }</Segment>
+                        <Segment value="new">{ "Create an account" }</Segment>
+                    </SegmentedControl>
+                }
+                <ProblemAlert problem={door.problem.clone()} />
+                if open && *new_here {
+                    <JoinButtons door={door.clone()} start={StartRegistration::default()} allowed={Callback::from(|sign_ups| sign_ups == SignUps::Open)} />
+                } else {
+                    <Stack>
+                        <DoorButton door={door.clone()} entry={Entry::SignIn} icon={icons::FINGERPRINT_PATTERN} variant={ButtonVariant::Primary}>{ "Use face, fingerprint or PIN" }</DoorButton>
+                        if let Some(sso) = &sso {
+                            <DoorButton door={door.clone()} entry={Entry::Sso(StartSingleSignOn::default())} icon={icons::LOG_IN}>{ format!("Use {}", sso.name) }</DoorButton>
+                        }
+                    </Stack>
+                    if let Some(sso) = sso { <AboutSso name={sso.name} /> }
+                    if !open && session.info.accepts_invites() {
+                        { small("New here? You need an invite link from the person who runs this site.") }
                     }
-                    <Text size={TextSize::Sm} color={TextColor::Muted}>{ "You don't need an account to open a link or check something." }</Text>
-                </Stack>
-            </Card>
-            { new_here }
+                    if !open && !session.info.accepts_invites() {
+                        { small("New here? This site isn't accepting new accounts.") }
+                    }
+                }
+                { small("You don't need an account to open a link or check something.") }
+            </SplitCard>
         </Page>
     }
 }
 
-/// What to know before making an account.
+/// Makes the first account, for whoever can read the server's files.
 #[component]
-pub fn NoPassword() -> Html {
+fn SetUp() -> Html {
+    let session = use_session();
+    let door = use_door();
+    let token = use_state(String::new);
+    let missing = use_state(|| false);
+
+    let code = token.trim().to_owned();
+    let start = StartRegistration {
+        setup_token: Some(code.clone()),
+        ..Default::default()
+    };
+    // Whichever way they choose, it needs the code first.
+    let checked = Door {
+        enter: {
+            let (enter, missing) = (door.enter.clone(), missing.clone());
+            Callback::from(move |entry| {
+                missing.set(code.is_empty());
+                if !code.is_empty() {
+                    enter.emit(entry);
+                }
+            })
+        },
+        ..door.clone()
+    };
+    let on_submit = {
+        let (enter, start) = (checked.enter.clone(), start.clone());
+        Callback::from(move |event: SubmitEvent| {
+            event.prevent_default();
+            enter.emit(Entry::Create(start.clone()));
+        })
+    };
+    // Only the code can be wrong in a way that they can put right.
+    let wrong = door
+        .problem
+        .as_ref()
+        .filter(|problem| problem.code == ProblemCode::Forbidden);
+    let error = match wrong {
+        _ if *missing => "Type the setup code first.",
+        Some(problem) => &problem.message,
+        None => "",
+    };
     html! {
-        <Text size={TextSize::Sm} color={TextColor::Muted}>{ "There's no password. Your device will ask for your face, fingerprint or PIN, and that's how you get in. Afterwards, add a second device so you can't get locked out." }</Text>
+        <Page title="Set up">
+            <SplitCard aside={promise()}>
+                { card_title("Set up Escrow") }
+                { muted("You're the first one here. Your account will be in charge of this site.") }
+                if wrong.is_none() { <ProblemAlert problem={door.problem.clone()} /> }
+                <form onsubmit={on_submit}>
+                    <Field label="Setup code" hint="It's in the file called “setup-token” in the server's data folder." error={field_error(error)}>
+                        <TextInput size={Size::Large} mono=true autocomplete="off" value={(*token).clone()} on_input={let token = token.clone(); move |text| token.set(text)} />
+                    </Field>
+                </form>
+                <Stack>
+                    <DoorButton door={checked.clone()} entry={Entry::Create(start.clone())} icon={icons::USER_PLUS} variant={ButtonVariant::Primary}>{ "Create my account" }</DoorButton>
+                    if let Some(sso) = &session.info.single_sign_on {
+                        <DoorButton door={checked} entry={Entry::Sso(StartSingleSignOn { create: Some(start) })} icon={icons::LOG_IN}>{ format!("Create it with {}", sso.name) }</DoorButton>
+                    }
+                    { small("Your device will ask for your face, fingerprint or PIN. That's how you get in.") }
+                </Stack>
+            </SplitCard>
+        </Page>
     }
 }

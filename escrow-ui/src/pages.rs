@@ -1,3 +1,4 @@
+pub mod account;
 pub mod check;
 pub mod home;
 pub mod invites;

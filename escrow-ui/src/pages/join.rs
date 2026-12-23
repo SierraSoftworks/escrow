@@ -5,8 +5,8 @@ use yewi::prelude::*;
 
 use crate::app::{Route, use_session};
 use crate::browser::{origin, window};
-use crate::components::{Page, ProblemAlert};
-use crate::pages::sign_in::{JoinButtons, SignIn, use_door};
+use crate::components::{Notice, Page, ProblemAlert, SplitCard, muted, small};
+use crate::pages::sign_in::{JoinButtons, SignIn, card_title, promise, use_door};
 
 /// The link that somebody can use to make an account.
 pub fn invite_link(token: &str) -> String {
@@ -28,10 +28,9 @@ pub fn Join() -> Html {
     }
     if *was_member && session.me.is_some() {
         return html! {
-            <Page title="Invite" narrow=true>
-                <PageHeader title="You already have an account" subtitle="You're signed in, so you don't need this invite. Someone else can still use it." />
-                <Cluster><Button variant={ButtonVariant::Primary} href={NavTarget::route(Route::Home)}>{ "Go to my seals" }</Button></Cluster>
-            </Page>
+            <Notice title="You already have an account" icon={icons::MAIL_OPEN}
+                text={html! { { "You're signed in, so you don't need this invite. Someone else can still use it." } }}
+                actions={html! { <Button size={Size::Large} variant={ButtonVariant::Primary} href={NavTarget::route(Route::Home)}>{ "Go to my seals" }</Button> }} />
         };
     }
     if session.me.is_some() {
@@ -39,15 +38,14 @@ pub fn Join() -> Html {
         return html! { <Redirect<Route> to={Route::Home} /> };
     }
     if token.is_empty() || !session.info.accepts_invites() {
+        let why = if token.is_empty() {
+            "Part of the link is missing. Copy the whole of it, or ask for a new one."
+        } else {
+            "This site isn't accepting new accounts."
+        };
         return html! {
-            <Page title="Invite" narrow=true>
-                <PageHeader title="This invite doesn't work" subtitle={if token.is_empty() {
-                    "Part of the link is missing. Copy the whole of it, or ask for a new one."
-                } else {
-                    "This site isn't accepting new accounts."
-                }} />
-                <Cluster><Button href={NavTarget::route(Route::Home)}>{ "Go to the start page" }</Button></Cluster>
-            </Page>
+            <Notice title="This invite doesn't work" icon={icons::UNLINK} tone={Tone::Warn} text={html! { { why } }}
+                actions={html! { <Button size={Size::Large} href={NavTarget::route(Route::Home)}>{ "Go to the start page" }</Button> }} />
         };
     }
 
@@ -56,15 +54,14 @@ pub fn Join() -> Html {
         ..Default::default()
     };
     html! {
-        <Page title="Invite" narrow=true>
-            <PageHeader title="You've been invited to Escrow" subtitle="Lock in what you know today, and show it later. Anyone can then tell it hasn't changed." />
-            <ProblemAlert problem={door.problem.clone()} />
-            <Card>
-                <Stack>
-                    <Text>{ "We won't ask for your name or email. The person who invited you will see that the invite was used, but not which account is yours." }</Text>
-                    <JoinButtons door={door.clone()} {start} allowed={Callback::from(|sign_ups| sign_ups != SignUps::Closed)} />
-                </Stack>
-            </Card>
+        <Page title="Invite">
+            <SplitCard aside={promise()}>
+                { card_title("You've been invited") }
+                { muted("Make your account in a few seconds. Whoever invited you will see that the invite was used, but not which account is yours.") }
+                <ProblemAlert problem={door.problem.clone()} />
+                <JoinButtons door={door.clone()} {start} allowed={Callback::from(|sign_ups| sign_ups != SignUps::Closed)} />
+                { small("You don't need an account to open a link or check something.") }
+            </SplitCard>
         </Page>
     }
 }

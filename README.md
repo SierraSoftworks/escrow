@@ -78,13 +78,13 @@ server writes two files to its data folder:
   Without it, nothing the server holds can ever be read.
 - `setup-token` makes the first account, and stops working once you have used it.
 
-Then open the address you set as `base_url`, and use the setup token to make your account. You sign in
-with a passkey, so there is no password.
+Then open the address you set as `base_url`, and use the code in `setup-token` to make your account.
+You sign in with a passkey, so there is no password.
 
 After that, `sign_ups` in the `[accounts]` section decides who else can have an account:
 
-- `invite`, the default, needs a link that you make under **Invite people** in the account menu. Each
-  one lets one person in, and works for a week.
+- `invite`, the default, needs a link that you make on the **Your account** page. Each one lets one
+  person in, and works for a week.
 - `open` lets in anyone who can reach the server. Look at the storage limits in `[limits]` first.
 - `closed` lets in nobody.
 
@@ -94,8 +94,8 @@ words. The app fetches those from Escrow itself, so `base_url` has to be an addr
 To let people use single sign-on as well as passkeys, register Escrow with an OpenID Connect provider,
 using `<base_url>/sign-in/return` as the redirect address, and fill in the `[oidc]` section. It can
 have its own `sign_ups`, for example to let in everyone at your organisation. Anyone can link it to an
-account they already have, or add a passkey to an account they made with it, under **Ways to sign in**
-in the account menu. If you remove or change the provider, only those who have a passkey can still get
+account they already have, or add a passkey to an account they made with it, on the
+**Your account** page. If you remove or change the provider, only those who have a passkey can still get
 in, so ask everyone to add one first.
 
 To run it as a container, put `config.toml` in `/config` and keep `/data` on a volume. The

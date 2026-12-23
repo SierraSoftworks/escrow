@@ -9,15 +9,20 @@ use yewi::prelude::*;
 use crate::api::{self, problem};
 use crate::app::{Route, use_session};
 use crate::browser::window;
-use crate::components::{Page, ProblemAlert};
-use crate::pages::sign_in::{Entry, SsoButton, use_door};
+use crate::components::Notice;
+use crate::pages::sign_in::{DoorButton, Entry, use_door};
 use crate::sso;
 
 #[derive(Clone, PartialEq)]
 enum Progress {
     Working,
     Done(Route),
-    Failed { problem: Problem, came_from: String },
+    Failed {
+        problem: Problem,
+        came_from: String,
+        /// They turned back, so nothing went wrong.
+        cancelled: bool,
+    },
 }
 
 #[component]
@@ -36,10 +41,11 @@ pub fn Returned() -> Html {
                 return;
             };
             spawn_local(async move {
+                let cancelled = back.answer.is_none();
                 let result = match &back.answer {
                     Some(answer) => api::finish_single_sign_on(answer).await,
                     None => Err(problem(format!(
-                        "You didn't finish signing in with {name}."
+                        "You didn't finish signing in with {name}. Nothing has changed."
                     ))),
                 };
                 match result {
@@ -50,6 +56,7 @@ pub fn Returned() -> Html {
                     Err(problem) => progress.set(Progress::Failed {
                         problem,
                         came_from: back.came_from,
+                        cancelled,
                     }),
                 }
             });
@@ -61,7 +68,11 @@ pub fn Returned() -> Html {
             html! { <Loading label="Signing you in" layout={LoadingLayout::Block} /> }
         }
         Progress::Done(route) => html! { <Redirect<Route> to={route.clone()} /> },
-        Progress::Failed { problem, came_from } => {
+        Progress::Failed {
+            problem,
+            came_from,
+            cancelled,
+        } => {
             // They are new, and could simply join.
             let can_join = problem.code == ProblemCode::NotFound
                 && session.info.single_sign_on_sign_ups() == SignUps::Open;
@@ -74,17 +85,22 @@ pub fn Returned() -> Html {
                     let _ = window().location().replace(&came_from);
                 })
             };
+            let (title, tone) = match () {
+                () if can_join => ("You're new here", Tone::Neutral),
+                () if !cancelled => ("That didn't work", Tone::Danger),
+                () if session.me.is_some() => ("It isn't connected yet", Tone::Neutral),
+                () => ("You're not signed in yet", Tone::Neutral),
+            };
+            let problem = door.problem.as_ref().unwrap_or(problem);
             html! {
-                <Page title="Sign in" narrow=true>
-                    <PageHeader title={format!("Signing in with {name}")} />
-                    <ProblemAlert problem={door.problem.clone().or_else(|| Some(problem.clone()))} />
-                    <Cluster>
-                        <Button variant={ButtonVariant::Primary} on_click={again}>{ "Go back" }</Button>
+                <Notice {title} {tone} icon={icons::LOG_IN} alert=true text={html! { { problem.message.clone() } }} actions={html! {
+                    <>
                         if can_join {
-                            <SsoButton door={door.clone()} entry={create}>{ format!("Create my account with {name}") }</SsoButton>
+                            <DoorButton door={door.clone()} entry={create} icon={icons::USER_PLUS} variant={ButtonVariant::Primary}>{ format!("Create my account with {name}") }</DoorButton>
                         }
-                    </Cluster>
-                </Page>
+                        <Button size={Size::Large} variant={if can_join { ButtonVariant::Default } else { ButtonVariant::Primary }} on_click={again}>{ "Go back and try again" }</Button>
+                    </>
+                }} />
             }
         }
     }
@@ -107,7 +123,7 @@ mod tests {
 
     #[rstest]
     #[case("/new", Route::New)]
-    #[case("/passkeys", Route::Passkeys)]
+    #[case("/account", Route::Account)]
     #[case("/join#secret", Route::Home)]
     #[case("/sign-in", Route::Home)]
     #[case("/sign-in/return", Route::Home)]
