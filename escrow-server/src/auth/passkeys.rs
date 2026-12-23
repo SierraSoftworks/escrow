@@ -6,7 +6,7 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use escrow_api::{PasskeyChallenge, PasskeyResponse};
+use escrow_api::{PasskeyChallenge, PasskeyResponse, ProblemCode};
 use human_errors::{Error, ResultExt, system, user};
 use jiff::Timestamp;
 use serde::Serialize;
@@ -33,17 +33,23 @@ use super::ceremonies::Ceremonies;
 use crate::config::Server;
 use crate::crypto;
 use crate::db::Database;
-use crate::db::accounts::{Added, Handle, NewPasskey, NewSession, PasskeyRow, User, UserId};
+use crate::db::accounts::{
+    Added, Grant, Handle, Joined, NewPasskey, NewSession, PasskeyRow, User, UserId,
+};
 use crate::web::error::Failure;
 
 type PublicKey = CompressedPubKey<[u8; 32], [u8; 32], [u8; 48], Vec<u8>>;
+
+type NewAccount = (Grant, Handle, RegistrationServerState<16>);
 
 pub struct Passkeys {
     rp_id: RpId,
     scheme: String,
     host: String,
     port: Port,
-    first_accounts: Ceremonies<(Handle, RegistrationServerState<16>)>,
+    /// These needed a setup token or an invite, so a flood of the others can't push them out.
+    invited: Ceremonies<NewAccount>,
+    uninvited: Ceremonies<NewAccount>,
     additions: Ceremonies<(UserId, RegistrationServerState<16>)>,
     sign_ins: Ceremonies<DiscoverableAuthenticationServerState>,
 }
@@ -70,23 +76,29 @@ impl Passkeys {
             } else {
                 url.port().map_or(Port::None, Port::Val)
             },
-            first_accounts: Ceremonies::default(),
+            invited: Ceremonies::default(),
+            uninvited: Ceremonies::default(),
             additions: Ceremonies::default(),
             sign_ins: Ceremonies::default(),
         })
     }
 
     pub fn prune(&self) {
-        self.first_accounts.prune();
+        self.invited.prune();
+        self.uninvited.prune();
         self.additions.prune();
         self.sign_ins.prune();
     }
 
-    /// Asks for the passkey that will be the first account.
-    pub fn start_first_account(&self) -> Result<PasskeyChallenge, Failure> {
+    /// Asks for the passkey that will be a new account.
+    pub fn start_account(&self, grant: Grant) -> Result<PasskeyChallenge, Failure> {
         let handle = crypto::random()?;
         let (state, options) = self.creation(handle, Timestamp::now(), &[])?;
-        challenge(&self.first_accounts, (handle, state), options)
+        let waiting = match grant {
+            Grant::First | Grant::Invite(_) => &self.invited,
+            Grant::Open => &self.uninvited,
+        };
+        challenge(waiting, (grant, handle, state), options)
     }
 
     /// Asks for another passkey for an account that is already signed in.
@@ -107,18 +119,27 @@ impl Passkeys {
         challenge(&self.sign_ins, state, to_json(&client)?)
     }
 
-    /// Makes the first account. Returns `false` if somebody else just did.
-    pub async fn finish_first_account(
+    /// Makes the account, and says why it was allowed.
+    pub async fn finish_account(
         &self,
         db: &Database,
         response: &PasskeyResponse,
         session: NewSession,
-    ) -> Result<bool, Failure> {
-        let Some((handle, state)) = self.first_accounts.claim(&response.challenge_id) else {
+    ) -> Result<Grant, Failure> {
+        let id = &response.challenge_id;
+        let claimed = self.invited.claim(id).or_else(|| self.uninvited.claim(id));
+        let Some((grant, handle, state)) = claimed else {
             return Err(expired());
         };
         let passkey = self.registered(state, response)?;
-        Ok(db.create_first_user(handle, passkey, session).await?)
+        match db.create_user(grant, handle, passkey, session).await? {
+            Joined::Yes => Ok(grant),
+            Joined::AlreadyRegistered => Err(in_use()),
+            Joined::TooLate => Err(match grant {
+                Grant::Invite(_) => bad_invite(),
+                Grant::First | Grant::Open => sign_ups_closed(),
+            }),
+        }
     }
 
     pub async fn finish_adding(
@@ -134,9 +155,7 @@ impl Passkeys {
         let passkey = self.registered(state, response)?;
         match db.add_passkey(user.id, passkey).await? {
             Added::Yes => Ok(()),
-            Added::AlreadyRegistered => Err(Failure::bad_request(
-                "That passkey is already in use. Choose a different device or password manager.",
-            )),
+            Added::AlreadyRegistered => Err(in_use()),
         }
     }
 
@@ -315,6 +334,26 @@ fn to_json(value: &impl Serialize) -> Result<serde_json::Value, Error> {
 fn refused(why: impl std::fmt::Display) -> Failure {
     tracing::debug!(%why, "Refused a passkey.");
     Failure::bad_request("That passkey didn't work. Try again, or use a different one.")
+}
+
+fn in_use() -> Failure {
+    Failure::bad_request(
+        "That passkey is already in use. Choose a different device or password manager.",
+    )
+}
+
+pub fn bad_invite() -> Failure {
+    Failure::forbidden(
+        ProblemCode::Forbidden,
+        "This invite has expired, been cancelled or been used already. Ask for a new one.",
+    )
+}
+
+pub fn sign_ups_closed() -> Failure {
+    Failure::forbidden(
+        ProblemCode::Forbidden,
+        "This server isn't accepting new accounts.",
+    )
 }
 
 fn expired() -> Failure {

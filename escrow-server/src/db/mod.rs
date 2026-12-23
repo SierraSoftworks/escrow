@@ -5,6 +5,7 @@
 
 pub mod accounts;
 pub mod escrows;
+pub mod invites;
 mod migrations;
 mod stamp;
 mod vault;

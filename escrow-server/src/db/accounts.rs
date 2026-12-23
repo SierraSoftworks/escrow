@@ -4,7 +4,7 @@ use human_errors::Error;
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, Transaction};
 
-use super::{Database, Stamp};
+use super::{Database, Stamp, invites};
 
 /// How a passkey refers to its account. Random, so it says nothing about how many there are.
 pub type Handle = [u8; 16];
@@ -71,6 +71,25 @@ pub struct NewSession {
     pub expires_at: Timestamp,
 }
 
+/// Why somebody may make an account.
+#[derive(Debug, Clone, Copy)]
+pub enum Grant {
+    /// They had the setup token. This account is the administrator's.
+    First,
+    /// They had the invite with this hash.
+    Invite(TokenHash),
+    /// Anyone may.
+    Open,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Joined {
+    Yes,
+    /// Their reason no longer holds: somebody else was first, or the invite has been used.
+    TooLate,
+    AlreadyRegistered,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Added {
     Yes,
@@ -90,23 +109,30 @@ impl Database {
         self.read(any_users).await
     }
 
-    /// Makes the first account, an administrator, and signs it in.
-    ///
-    /// Returns `false`, having done nothing, if there is already an account.
-    pub async fn create_first_user(
+    /// Makes an account and signs it in, if `grant` still allows it. Otherwise it does nothing.
+    pub async fn create_user(
         &self,
+        grant: Grant,
         handle: Handle,
         passkey: NewPasskey,
         session: NewSession,
-    ) -> Result<bool, Error> {
+    ) -> Result<Joined, Error> {
         self.write(move |tx| {
-            if any_users(tx)? {
-                return Ok(false);
+            if registered(tx, &passkey.credential_id)? {
+                return Ok(Joined::AlreadyRegistered);
             }
-            let user = insert_user(tx, handle, true)?;
+            let allowed = match grant {
+                Grant::First => !any_users(tx)?,
+                Grant::Invite(token_hash) => invites::spend(tx, &token_hash)?,
+                Grant::Open => true,
+            };
+            if !allowed {
+                return Ok(Joined::TooLate);
+            }
+            let user = insert_user(tx, handle, matches!(grant, Grant::First))?;
             let passkey = insert_passkey(tx, user, &passkey)?;
             insert_session(tx, user, passkey, &session)?;
-            Ok(true)
+            Ok(Joined::Yes)
         })
         .await
     }
@@ -133,10 +159,7 @@ impl Database {
 
     pub async fn add_passkey(&self, user: UserId, passkey: NewPasskey) -> Result<Added, Error> {
         self.write(move |tx| {
-            let taken = tx
-                .prepare("SELECT 1 FROM passkeys WHERE credential_id = ?1")?
-                .exists([&passkey.credential_id])?;
-            if taken {
+            if registered(tx, &passkey.credential_id)? {
                 return Ok(Added::AlreadyRegistered);
             }
             insert_passkey(tx, user, &passkey)?;
@@ -240,10 +263,10 @@ impl Database {
         .await
     }
 
-    /// Makes another account that is already signed in, as sign-ups will one day.
+    /// Makes another account that is already signed in, without a passkey that works.
     #[cfg(test)]
-    pub async fn create_test_user(&self, session: NewSession) -> UserId {
-        let handle = crate::crypto::random().unwrap();
+    pub async fn create_test_user(&self, session: NewSession) {
+        let handle: Handle = crate::crypto::random().unwrap();
         let passkey = NewPasskey {
             credential_id: handle.to_vec(),
             public_key: vec![],
@@ -251,14 +274,10 @@ impl Database {
             backup_eligible: false,
             backup_state: false,
         };
-        self.write(move |tx| {
-            let user = insert_user(tx, handle, false)?;
-            let passkey = insert_passkey(tx, user, &passkey)?;
-            insert_session(tx, user, passkey, &session)?;
-            Ok(user)
-        })
-        .await
-        .unwrap()
+        let joined = self
+            .create_user(Grant::Open, handle, passkey, session)
+            .await;
+        assert_eq!(joined.unwrap(), Joined::Yes);
     }
 }
 
@@ -274,6 +293,11 @@ impl UserId {
 
 fn any_users(c: &rusqlite::Connection) -> rusqlite::Result<bool> {
     c.prepare("SELECT 1 FROM users")?.exists([])
+}
+
+fn registered(c: &rusqlite::Connection, credential_id: &[u8]) -> rusqlite::Result<bool> {
+    c.prepare("SELECT 1 FROM passkeys WHERE credential_id = ?1")?
+        .exists([credential_id])
 }
 
 fn insert_user(tx: &Transaction<'_>, handle: Handle, admin: bool) -> rusqlite::Result<UserId> {

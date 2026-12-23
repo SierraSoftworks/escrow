@@ -35,8 +35,7 @@ export function watch(page: Page): string[] {
   return problems;
 }
 
-export function setupToken(): Promise<string> {
-  const dir = process.env.ESCROW_E2E_DIR;
+export function setupToken(dir = process.env.ESCROW_E2E_DIR): Promise<string> {
   if (!dir) throw new Error("ESCROW_E2E_DIR is set by playwright.config.ts");
   return fs.readFile(path.join(dir, "data", "setup-token"), "utf8");
 }

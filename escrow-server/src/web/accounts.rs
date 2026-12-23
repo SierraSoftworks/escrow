@@ -1,15 +1,18 @@
 //! Signing in, and looking after passkeys.
 
-use actix_web::{HttpResponse, web};
+use actix_web::{HttpRequest, HttpResponse, web};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use escrow_api::{Me, Passkey, PasskeyChallenge, PasskeyResponse, ProblemCode, StartRegistration};
+use escrow_api::{
+    Me, Passkey, PasskeyChallenge, PasskeyResponse, ProblemCode, SignUps, StartRegistration,
+};
 
-use super::App;
 use super::error::Failure;
 use super::extract::{Json, SignInAllowance};
+use super::{App, invites, limit};
 use crate::auth::session::{Account, Token, ended_cookie};
-use crate::db::accounts::{Removed, User};
+use crate::auth::{bad_invite, sign_ups_closed};
+use crate::db::accounts::{Grant, Removed, User};
 
 pub fn routes(config: &mut web::ServiceConfig) {
     config
@@ -28,18 +31,41 @@ pub fn routes(config: &mut web::ServiceConfig) {
 async fn start_registration(
     app: web::Data<App>,
     _: SignInAllowance,
+    request: HttpRequest,
     Json(body): Json<StartRegistration>,
 ) -> Result<web::Json<PasskeyChallenge>, Failure> {
-    if !app.setup.required() {
+    let sign_ups = app.config.accounts.sign_ups;
+    let grant = if app.setup.required() {
+        // Nobody else can join until the administrator has.
+        if !body
+            .setup_token
+            .is_some_and(|token| app.setup.accepts(&token))
+        {
+            return Err(Failure::forbidden(
+                ProblemCode::Forbidden,
+                "That isn't the setup token. It is in the 'setup-token' file in the server's data folder.",
+            ));
+        }
+        Grant::First
+    } else if sign_ups == SignUps::Closed || body.setup_token.is_some() {
         return Err(sign_ups_closed());
-    }
-    if !app.setup.accepts(&body.setup_token) {
+    } else if let Some(token) = body.invite {
+        // Checked again when it is used, but this saves making a passkey for nothing.
+        let hash = invites::hash(&token);
+        if !app.db.can_join(hash).await? {
+            return Err(bad_invite());
+        }
+        Grant::Invite(hash)
+    } else if sign_ups == SignUps::Open {
+        limit(&app.sign_up_limit, &app, &request)?;
+        Grant::Open
+    } else {
         return Err(Failure::forbidden(
             ProblemCode::Forbidden,
-            "That isn't the setup token. It is in the 'setup-token' file in the server's data folder.",
+            "You need an invite to make an account here.",
         ));
-    }
-    Ok(web::Json(app.passkeys.start_first_account()?))
+    };
+    Ok(web::Json(app.passkeys.start_account(grant)?))
 }
 
 async fn finish_registration(
@@ -48,15 +74,14 @@ async fn finish_registration(
     Json(body): Json<PasskeyResponse>,
 ) -> Result<HttpResponse, Failure> {
     let token = Token::new()?;
-    let created = app
+    let grant = app
         .passkeys
-        .finish_first_account(&app.db, &body, token.session())
+        .finish_account(&app.db, &body, token.session())
         .await?;
-    if !created {
-        return Err(sign_ups_closed());
+    if matches!(grant, Grant::First) {
+        app.setup.finish();
+        tracing::info!("The first account was made.");
     }
-    app.setup.finish();
-    tracing::info!("The first account was made.");
     signed_in(&app, token).await
 }
 
@@ -161,11 +186,4 @@ fn describe(user: &User, token: &Token) -> Me {
         admin: user.admin,
         csrf_token: token.csrf(),
     }
-}
-
-fn sign_ups_closed() -> Failure {
-    Failure::forbidden(
-        ProblemCode::Forbidden,
-        "This server isn't accepting new accounts.",
-    )
 }

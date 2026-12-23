@@ -27,7 +27,22 @@ data_dir = "data"
 # When you replace secret_key, move the old one here so that existing seals can still be opened.
 previous_secret_keys = []
 
+[accounts]
+# Who can make an account, after the first one:
+#   "invite"  people that an administrator sends an invite link to
+#   "open"    anyone who can reach this server
+#   "closed"  nobody
+sign_ups = "invite"
+
 [limits]
 # The largest original the server will keep, up to 256MiB. People can seal larger files by keeping
 # the original themselves.
 max_content = "32MiB"
+
+# How much space one account's originals can take up, and everyone's together. Withdrawing a seal or
+# deleting its original frees its space.
+account_storage = "1GiB"
+total_storage = "20GiB"
+
+# How many seals one account can make in 24 hours.
+seals_per_day = 200

@@ -7,6 +7,7 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use escrow_api::SignUps;
 use human_errors::{Error, ResultExt, user};
 use serde::{Deserialize, Deserializer, de};
 use url::Url;
@@ -21,6 +22,7 @@ const LARGEST_MAX_CONTENT: u64 = 256 * 1024 * 1024;
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
     pub server: Server,
+    pub accounts: Accounts,
     pub limits: Limits,
 }
 
@@ -40,12 +42,27 @@ pub struct Server {
     pub previous_secret_keys: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Accounts {
+    /// Who may make an account, once there is a first one.
+    pub sign_ups: SignUps,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Limits {
     /// The largest original the server will keep.
     #[serde(deserialize_with = "byte_size")]
     pub max_content: u64,
+    /// How much one account's originals may take up.
+    #[serde(deserialize_with = "byte_size")]
+    pub account_storage: u64,
+    /// How much all originals together may take up.
+    #[serde(deserialize_with = "byte_size")]
+    pub total_storage: u64,
+    /// How many seals one account may make in 24 hours.
+    pub seals_per_day: u32,
 }
 
 impl Default for Server {
@@ -64,7 +81,10 @@ impl Default for Server {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            max_content: 32 * 1024 * 1024,
+            max_content: 32 << 20,
+            account_storage: 1 << 30,
+            total_storage: 20 << 30,
+            seals_per_day: 200,
         }
     }
 }
@@ -272,6 +292,7 @@ fn parse_size(text: &str) -> Option<u64> {
         "B" => 1,
         "KiB" => 1 << 10,
         "MiB" => 1 << 20,
+        "GiB" => 1 << 30,
         _ => return None,
     };
     number.parse::<u64>().ok()?.checked_mul(scale)
@@ -297,7 +318,8 @@ mod tests {
     #[rstest]
     #[case::proxies_not_mentioned("[server]\nbase_url = 'https://escrow.example.com'")]
     #[case::typo("[server]\nbase_ulr = 'https://a.example'")]
-    #[case::not_built_yet("[auth]\nsignups = 'open'")]
+    #[case::unknown_section("[auth]\nsign_ups = 'open'")]
+    #[case::unknown_choice("[accounts]\nsign_ups = 'anyone'")]
     #[case::address("[server]\nbase_url = 'https://192.0.2.1'")]
     #[case::not_secure("[server]\nbase_url = 'http://escrow.example.com'")]
     #[case::path("[server]\nbase_url = 'https://example.com/escrow'")]

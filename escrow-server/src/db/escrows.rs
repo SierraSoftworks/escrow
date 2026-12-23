@@ -3,12 +3,13 @@
 use escrow_api::{Custody, State};
 use escrow_proof::{Proof, Words};
 use human_errors::Error;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use rusqlite::types::{FromSqlError, FromSqlResult, ToSqlOutput, ValueRef};
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
 use super::accounts::UserId;
 use super::{Database, Stamp};
+use crate::config::Limits;
 use crate::crypto::{KeyId, Sealed};
 
 #[derive(Debug, Clone)]
@@ -51,12 +52,21 @@ pub struct NewSecrets {
     pub original: Option<(StoredOriginal, Vec<Vec<u8>>)>,
 }
 
+/// A limit that the server's operator set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reached {
+    AccountStorage,
+    TotalStorage,
+    SealsPerDay,
+}
+
 pub enum Registered {
     Yes(Box<StoredEscrow>),
     /// The proof belongs to an escrow already.
     AlreadySealed,
     /// A different proof has the same six words.
     WordsTaken,
+    OverLimit(Reached),
 }
 
 /// How a sealed or released escrow ends.
@@ -93,7 +103,11 @@ impl StoredEscrow {
 }
 
 impl Database {
-    pub async fn register(&self, new: NewStoredEscrow) -> Result<Registered, Error> {
+    pub async fn register(
+        &self,
+        new: NewStoredEscrow,
+        limits: Limits,
+    ) -> Result<Registered, Error> {
         let key_id = self.keep_key(&new.secrets).await?;
         let registered = self
             .write(move |tx| {
@@ -105,11 +119,19 @@ impl Database {
                     return Ok(Registered::WordsTaken);
                 }
 
+                if seals_today(tx, new.user_id)? >= limits.seals_per_day {
+                    return Ok(Registered::OverLimit(Reached::SealsPerDay));
+                }
                 let (original, segments) = new.secrets.original.unzip();
+                let segments = segments.unwrap_or_default();
+                let size = total(&segments);
+                if let Some(reached) = storage_reached(tx, new.user_id, size, &limits)? {
+                    return Ok(Registered::OverLimit(reached));
+                }
                 tx.execute(
                     "INSERT INTO escrows (proof, user_id, words, label, custody, state, \
-                 sealed_salt, sealed_key, sealed_original, created_at, key_id) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                 sealed_salt, sealed_key, sealed_original, created_at, key_id, stored_bytes) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                     params![
                         new.proof.as_bytes(),
                         new.user_id.get(),
@@ -122,20 +144,33 @@ impl Database {
                         original.map(|o| SealedColumn(o.details)),
                         Stamp::now(),
                         key_id,
+                        size as i64,
                     ],
                 )?;
-                insert_segments(tx, &new.proof, segments.unwrap_or_default())?;
+                insert_segments(tx, &new.proof, segments)?;
                 find(tx, "proof", new.proof.as_bytes())?
                     .map(|escrow| Registered::Yes(Box::new(escrow)))
                     .ok_or(rusqlite::Error::QueryReturnedNoRows)
             })
             .await?;
-        if let (Some(id), Registered::AlreadySealed | Registered::WordsTaken) =
-            (key_id, &registered)
+        if let Some(id) = key_id
+            && !matches!(registered, Registered::Yes(_))
         {
             self.vault.discard(id).await?;
         }
         Ok(registered)
+    }
+
+    /// Which limit stops this account from keeping `adding` more bytes, if any. It is checked again
+    /// when they are stored, but this saves a long upload that can't succeed.
+    pub async fn storage_reached(
+        &self,
+        user: UserId,
+        adding: u64,
+        limits: Limits,
+    ) -> Result<Option<Reached>, Error> {
+        self.read(move |c| storage_reached(c, user, adding, &limits))
+            .await
     }
 
     /// Stores a new key before anything sealed with it, so that a crash in between can leave a
@@ -235,17 +270,24 @@ impl Database {
         proof: Proof,
         user: UserId,
         secrets: NewSecrets,
-    ) -> Result<Option<StoredEscrow>, Error> {
+        limits: Limits,
+    ) -> Result<Result<Option<StoredEscrow>, Reached>, Error> {
         let key_id = self.keep_key(&secrets).await?;
         let released = self
             .write(move |tx| {
                 let (original, segments) = secrets.original.unzip();
+                let segments = segments.unwrap_or_default();
+                let size = total(&segments);
+                if let Some(reached) = storage_reached(tx, user, size, &limits)? {
+                    return Ok(Err(reached));
+                }
                 let updated = tx.execute(
                     "UPDATE escrows SET state = ?3, released_at = ?4, \
                    sealed_salt = COALESCE(sealed_salt, ?5), \
                    sealed_key = COALESCE(sealed_key, ?6), \
                    sealed_original = COALESCE(sealed_original, ?7), \
-                   key_id = COALESCE(key_id, ?9) \
+                   key_id = COALESCE(key_id, ?9), \
+                   stored_bytes = stored_bytes + ?10 \
                  WHERE proof = ?1 AND user_id = ?2 AND state = ?8",
                     params![
                         proof.as_bytes(),
@@ -257,16 +299,19 @@ impl Database {
                         original.map(|o| SealedColumn(o.details)),
                         Name(State::Sealed),
                         key_id,
+                        size as i64,
                     ],
                 )?;
                 if updated == 0 {
-                    return Ok(None);
+                    return Ok(Ok(None));
                 }
-                insert_segments(tx, &proof, segments.unwrap_or_default())?;
-                find(tx, "proof", proof.as_bytes())
+                insert_segments(tx, &proof, segments)?;
+                find(tx, "proof", proof.as_bytes()).map(Ok)
             })
             .await?;
-        if let (Some(id), None) = (key_id, &released) {
+        if let Some(id) = key_id
+            && !matches!(released, Ok(Some(_)))
+        {
             self.vault.discard(id).await?;
         }
         Ok(released)
@@ -289,7 +334,8 @@ impl Database {
         self.write(move |tx| {
             let updated = tx.execute(
                 "UPDATE escrows SET state = ?4, ended_at = ?5, \
-                   sealed_salt = NULL, sealed_key = NULL, sealed_original = NULL \
+                   sealed_salt = NULL, sealed_key = NULL, sealed_original = NULL, \
+                   stored_bytes = 0 \
                  WHERE proof = ?1 AND user_id = ?2 AND state = ?3",
                 params![
                     proof.as_bytes(),
@@ -337,6 +383,47 @@ fn find(
 ) -> rusqlite::Result<Option<StoredEscrow>> {
     let sql = format!("SELECT {COLUMNS} FROM escrows WHERE {column} = ?1");
     c.query_row(&sql, [value], StoredEscrow::read).optional()
+}
+
+fn total(segments: &[Vec<u8>]) -> u64 {
+    segments.iter().map(|segment| segment.len() as u64).sum()
+}
+
+fn seals_today(c: &rusqlite::Connection, user: UserId) -> rusqlite::Result<u32> {
+    let since = Stamp::from(Timestamp::now() - SignedDuration::from_hours(24));
+    c.query_row(
+        "SELECT COUNT(*) FROM escrows WHERE user_id = ?1 AND created_at > ?2",
+        (user.get(), since),
+        |row| row.get(0),
+    )
+}
+
+/// Which limit would be passed by keeping `adding` more bytes, if any.
+fn storage_reached(
+    c: &rusqlite::Connection,
+    user: UserId,
+    adding: u64,
+    limits: &Limits,
+) -> rusqlite::Result<Option<Reached>> {
+    // Keeping nothing is always allowed, even if a limit has been lowered since.
+    if adding == 0 {
+        return Ok(None);
+    }
+    let (account, all): (i64, i64) = c.query_row(
+        "SELECT COALESCE(SUM(stored_bytes) FILTER (WHERE user_id = ?1), 0),
+                COALESCE(SUM(stored_bytes), 0)
+         FROM escrows WHERE stored_bytes > 0",
+        [user.get()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let over = |used: i64, limit: u64| (used as u64).saturating_add(adding) > limit;
+    Ok(if over(account, limits.account_storage) {
+        Some(Reached::AccountStorage)
+    } else if over(all, limits.total_storage) {
+        Some(Reached::TotalStorage)
+    } else {
+        None
+    })
 }
 
 fn insert_segments(

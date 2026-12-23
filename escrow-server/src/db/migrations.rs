@@ -103,6 +103,31 @@ mod tests {
         assert!(apply(&connection).await.is_err());
     }
 
+    /// Seals made before accounts had limits must count towards them.
+    #[tokio::test]
+    async fn existing_originals_are_measured() {
+        let connection = Connection::open_in_memory().await.unwrap();
+        let stored: i64 = connection
+            .call(|c| {
+                let all = all();
+                c.execute_batch(all[0].2)?;
+                c.execute_batch(
+                    "INSERT INTO users (id, handle, admin, created_at) VALUES (1, zeroblob(16), 1, 'now');
+                     INSERT INTO escrows (proof, user_id, words, label, custody, state, created_at,
+                       sealed_salt, sealed_key, sealed_original, key_id)
+                       VALUES (zeroblob(32), 1, zeroblob(9), 'x', 'held', 'sealed', 'now',
+                         '{}', '{}', '{}', zeroblob(16));
+                     INSERT INTO escrow_segments VALUES (zeroblob(32), 0, zeroblob(70)),
+                       (zeroblob(32), 1, zeroblob(5));",
+                )?;
+                c.execute_batch(all[1].2)?;
+                c.query_row("SELECT stored_bytes FROM escrows", [], |row| row.get(0))
+            })
+            .await
+            .unwrap();
+        assert_eq!(stored, 75);
+    }
+
     #[tokio::test]
     async fn every_table_is_strict() {
         let connection = Connection::open_in_memory().await.unwrap();

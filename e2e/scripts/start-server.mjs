@@ -22,7 +22,8 @@ fs.mkdirSync(dir, { mode: 0o700 });
 const config = path.join(dir, "config.toml");
 fs.writeFileSync(
   config,
-  `[server]\nlisten = "127.0.0.1:${port}"\nbase_url = "http://localhost:${port}"\n`,
+  `[server]\nlisten = "127.0.0.1:${port}"\nbase_url = "http://localhost:${port}"\n` +
+    `[accounts]\nsign_ups = "${process.env.ESCROW_E2E_SIGN_UPS ?? "invite"}"\n`,
 );
 
 const child = spawn(server, ["serve", "--config", config], { cwd: dir, stdio: "inherit" });

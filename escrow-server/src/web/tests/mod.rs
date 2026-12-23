@@ -3,6 +3,7 @@
 mod accounts;
 mod authenticator;
 mod escrows;
+mod sign_ups;
 
 use std::path::Path;
 use std::rc::Rc;

@@ -265,3 +265,49 @@ test("it fits on a phone", async ({ browser }) => {
   }
   await context.close();
 });
+
+test("someone who is invited can make an account, once", async ({ browser }) => {
+  await author.getByRole("button", { name: /Your account/ }).click();
+  await author.getByRole("menuitem", { name: "Invite people" }).click();
+  await author.getByRole("button", { name: "Make an invite" }).click();
+  const link = await author.locator(".message b").innerText();
+  expect(link).toMatch(/\/join#[\w-]{22}$/);
+  await expect(author.getByText(/^Not used yet/)).toBeVisible();
+
+  const guest = await visitor(browser);
+  const guestProblems = watch(guest);
+  await addPasskeyDevice(guest);
+  const requests: string[] = [];
+  guest.on("request", (request) => requests.push(request.url()));
+  await guest.goto(link);
+  await guest.getByRole("button", { name: "Create my account" }).click();
+  await expect(guest.getByText("You haven't sealed anything yet")).toBeVisible();
+  // The invite is in no address the server saw, nor the one now showing.
+  const token = new URL(link).hash.slice(1);
+  expect(requests.length).toBeGreaterThan(0);
+  expect(requests.map((url) => url.split("#")[0]).filter((url) => url.includes(token))).toEqual([]);
+  expect(new URL(guest.url()).hash).toBe("");
+
+  await guest.getByRole("button", { name: /Your account/ }).click();
+  await expect(guest.getByRole("menuitem", { name: "Passkeys" })).toBeVisible();
+  await expect(guest.getByRole("menuitem", { name: "Invite people" })).toHaveCount(0);
+  await guest.goto("/invites");
+  await expect(guest.getByText("Make an invite")).toHaveCount(0);
+  expect(guestProblems).toEqual([]);
+
+  const late = await visitor(browser);
+  await addPasskeyDevice(late);
+  await late.goto(link);
+  await late.getByRole("button", { name: "Create my account" }).click();
+  await expect(late.getByRole("alert")).toContainText("Ask for a new one");
+  await late.goto("/sign-in");
+  await expect(late.getByText("You need an invite link")).toBeVisible();
+
+  await author.reload();
+  await expect(author.getByText(/^Used\./)).toBeVisible();
+  await author.getByRole("button", { name: "Make an invite" }).click();
+  await author.getByRole("button", { name: "Cancel…" }).click();
+  await author.getByRole("button", { name: "Cancel invite" }).click();
+  await expect(author.getByText(/^Not used yet/)).toHaveCount(0);
+  await expect(author.locator(".message")).toHaveCount(0);
+});

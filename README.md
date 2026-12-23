@@ -6,8 +6,8 @@ Escrow makes a short proof of any file or message. The proof gives nothing away,
 it immediately. When you later reveal the original, anyone can check that it is exactly what you
 sealed.
 
-> **Status: early development.** The command line, the server and its web pages work, but the only
-> account is the one its operator makes. Anyone can open a link or check something without one.
+> **Status: early development.** The command line, the server and its web pages work. Anyone can
+> open a link or check something without an account.
 
 ## Installing
 
@@ -68,6 +68,13 @@ server writes two files to its data folder:
 
 Then open the address you set as `base_url`, and use the setup token to make your account. You sign in
 with a passkey, so there is no password.
+
+After that, `sign_ups` in the `[accounts]` section decides who else can have an account:
+
+- `invite`, the default, needs a link that you make under **Invite people** in the account menu. Each
+  one lets one person in, and works for a week.
+- `open` lets in anyone who can reach the server. Look at the storage limits in `[limits]` first.
+- `closed` lets in nobody.
 
 What the server promises, and its API, are described in [docs/server.md](docs/server.md).
 

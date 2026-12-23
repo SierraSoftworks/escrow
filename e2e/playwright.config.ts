@@ -11,9 +11,26 @@ const baseURL = `http://localhost:${port}`;
 // The tests read the setup token that the server leaves in here.
 process.env.ESCROW_E2E_DIR ??= path.join(os.tmpdir(), `escrow-e2e-${port}`);
 
+// A second server, which lets anybody join.
+process.env.ESCROW_E2E_OPEN_URL = `http://localhost:${port + 1}`;
+process.env.ESCROW_E2E_OPEN_DIR = `${process.env.ESCROW_E2E_DIR}-open`;
+
+function server(port: number, dir: string, signUps: string) {
+  return {
+    command: "node scripts/start-server.mjs",
+    url: `http://localhost:${port}/robots.txt`,
+    reuseExistingServer: false,
+    timeout: 30_000,
+    stdout: "ignore" as const,
+    stderr: "pipe" as const,
+    gracefulShutdown: { signal: "SIGTERM" as const, timeout: 15_000 },
+    env: { ESCROW_E2E_PORT: String(port), ESCROW_E2E_DIR: dir, ESCROW_E2E_SIGN_UPS: signUps },
+  };
+}
+
 export default defineConfig({
   testDir: "./tests",
-  // One server and one account, which the first test makes.
+  // The tests in each file share an account, which the first one makes.
   workers: 1,
   forbidOnly: !!process.env.CI,
   timeout: 30_000,
@@ -28,14 +45,8 @@ export default defineConfig({
     // For a machine that already has a Chromium and shouldn't download another.
     launchOptions: { executablePath: process.env.ESCROW_E2E_CHROMIUM || undefined },
   },
-  webServer: {
-    command: "node scripts/start-server.mjs",
-    url: `${baseURL}/robots.txt`,
-    reuseExistingServer: false,
-    timeout: 30_000,
-    stdout: "ignore",
-    stderr: "pipe",
-    gracefulShutdown: { signal: "SIGTERM", timeout: 15_000 },
-    env: { ESCROW_E2E_PORT: String(port), ESCROW_E2E_DIR: process.env.ESCROW_E2E_DIR },
-  },
+  webServer: [
+    server(port, process.env.ESCROW_E2E_DIR, "invite"),
+    server(port + 1, process.env.ESCROW_E2E_OPEN_DIR, "open"),
+  ],
 });

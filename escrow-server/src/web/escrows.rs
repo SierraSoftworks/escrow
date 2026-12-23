@@ -19,12 +19,12 @@ use serde::Deserialize;
 
 use super::error::Failure;
 use super::submission::{Submission, is_deceptive};
-use super::{App, limit, no_such_escrow};
+use super::{App, MAX_JSON, limit, no_such_escrow};
 use crate::auth::session::{Account, Visitor};
 use crate::crypto::content::{ContentKey, ContentOpener, segments_for};
 use crate::crypto::{KeyId, Sealed, SecretContext, SecretStore};
 use crate::db::accounts::{User, UserId};
-use crate::db::escrows::{Ending, NewSecrets, NewStoredEscrow, Registered, StoredEscrow};
+use crate::db::escrows::{Ending, NewSecrets, NewStoredEscrow, Reached, Registered, StoredEscrow};
 
 const PAGE: usize = 50;
 
@@ -90,6 +90,7 @@ async fn seal(
             if app.db.escrow(proof).await?.is_some() {
                 return Err(already_sealed());
             }
+            check_room(&app, &account, &request).await?;
             let (store, key) = new_key(&app)?;
             let sealed = submission
                 .seal_original(&app, &store, &proof, &salt, original)
@@ -132,19 +133,23 @@ async fn seal(
 
     let registered = app
         .db
-        .register(NewStoredEscrow {
-            proof,
-            user_id: account.user.id,
-            label,
-            custody,
-            secrets,
-        })
+        .register(
+            NewStoredEscrow {
+                proof,
+                user_id: account.user.id,
+                label,
+                custody,
+                secrets,
+            },
+            app.config.limits,
+        )
         .await?;
     match registered {
         Registered::Yes(row) => {
             Ok(HttpResponse::Created().json(describe(&app, &row, Some(&account.user)).await?))
         }
         Registered::AlreadySealed => Err(already_sealed()),
+        Registered::OverLimit(reached) => Err(over_limit(reached)),
         Registered::WordsTaken => Err(Failure::conflict(
             ProblemCode::WordsTaken,
             "By a rare coincidence, another seal has the same six words. Seal it again to get different ones.",
@@ -282,6 +287,7 @@ async fn release(
             return Err(Failure::bad_request("The server already has the original."));
         }
         Some(original) => {
+            check_room(&app, &account, &request).await?;
             let sealed = submission
                 .seal_original(&app, &store, &proof, &salt, original)
                 .await?;
@@ -290,7 +296,11 @@ async fn release(
         None => submission.expect_no_original().await?,
     }
 
-    let released = app.db.release(proof, account.user.id, secrets).await?;
+    let released = app
+        .db
+        .release(proof, account.user.id, secrets, app.config.limits)
+        .await?
+        .map_err(over_limit)?;
     finish(&app, proof, &account, released).await
 }
 
@@ -462,6 +472,37 @@ fn attachment(name: Option<String>) -> ContentDisposition {
             value: name.unwrap_or_else(|| "message.txt".into()).into_bytes(),
         })],
     }
+}
+
+/// Turns away an upload that says it is too large for what is left, before it is sent.
+async fn check_room(app: &App, account: &Account, request: &HttpRequest) -> Result<(), Failure> {
+    let declared = request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok()?.parse::<u64>().ok())
+        // What surrounds the original doesn't count.
+        .map_or(1, |length| length.saturating_sub(MAX_JSON as u64).max(1));
+    let limits = app.config.limits;
+    let user = account.user.id;
+    match app.db.storage_reached(user, declared, limits).await? {
+        Some(reached) => Err(over_limit(reached)),
+        None => Ok(()),
+    }
+}
+
+fn over_limit(reached: Reached) -> Failure {
+    let message = match reached {
+        Reached::AccountStorage => {
+            "Your account doesn't have enough space left to keep this. Delete the original of an older seal, or keep this one yourself."
+        }
+        Reached::TotalStorage => {
+            "This server doesn't have enough space left to keep this. You can still seal it if you keep the original yourself."
+        }
+        Reached::SealsPerDay => {
+            "You've made as many seals as you can in one day. Please try again tomorrow."
+        }
+    };
+    Failure::conflict(ProblemCode::OverLimit, message)
 }
 
 fn already_sealed() -> Failure {

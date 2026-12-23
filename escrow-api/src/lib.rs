@@ -28,8 +28,20 @@ pub const MAX_NAME_CHARS: usize = 255;
 pub struct ServerInfo {
     /// Nobody has an account yet, so the setup token is needed to make the first one.
     pub setup_required: bool,
+    pub sign_ups: SignUps,
     /// The largest original this server will keep, in bytes.
     pub max_content: u64,
+}
+
+/// Who may make an account, once there is a first one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignUps {
+    Closed,
+    /// Anyone with an invite from an administrator.
+    #[default]
+    Invite,
+    Open,
 }
 
 /// The signed-in account. There is no name to show, because accounts don't have one.
@@ -162,12 +174,16 @@ pub struct EscrowPage {
     pub next: Option<Proof>,
 }
 
-/// Starts making an account.
-#[derive(Clone, Default, Serialize, Deserialize)]
+/// Asks to make an account. The first one needs the setup token. After that it depends on
+/// [`ServerInfo::sign_ups`].
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StartRegistration {
-    /// The one-time token the server wrote to its data directory when it first started.
-    pub setup_token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_token: Option<String>,
+    /// The token from an invite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invite: Option<String>,
 }
 
 /// A passkey prompt for the browser to show.
@@ -184,6 +200,22 @@ pub struct PasskeyChallenge {
 pub struct PasskeyResponse {
     pub challenge_id: String,
     pub credential: serde_json::Value,
+}
+
+/// A link that lets one person make an account. It doesn't say who used it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Invite {
+    pub id: i64,
+    pub used: bool,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
+}
+
+/// An invite that was just made. This is the only time that its token can be seen.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct NewInvite {
+    pub invite: Invite,
+    pub token: String,
 }
 
 /// One of the caller's passkeys.
@@ -223,6 +255,8 @@ pub enum ProblemCode {
     AlreadySealed,
     /// Another escrow has the same six words. Seal again with a new salt.
     WordsTaken,
+    /// An account or the whole server has reached a limit that its operator set.
+    OverLimit,
     /// The original and salt do not make this proof.
     DoesNotMatch,
     TooLarge,

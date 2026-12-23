@@ -1,6 +1,6 @@
 //! The frame around every page, and what they share.
 
-use escrow_api::{Me, ServerInfo};
+use escrow_api::{Me, ServerInfo, SignUps};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
@@ -12,6 +12,8 @@ use crate::browser::window;
 use crate::components::{Load, NotFound, Shared, use_load};
 use crate::pages::check::Check;
 use crate::pages::home::Home;
+use crate::pages::invites::Invites;
+use crate::pages::join::Join;
 use crate::pages::new::{New, Sealed, SealedPage};
 use crate::pages::passkeys::Passkeys;
 use crate::pages::permalink::Permalink;
@@ -36,8 +38,13 @@ pub enum Route {
     Check,
     #[at("/sign-in")]
     SignIn,
+    /// The invite itself comes after a `#`, which browsers never send to a server.
+    #[at("/join")]
+    Join,
     #[at("/passkeys")]
     Passkeys,
+    #[at("/invites")]
+    Invites,
     #[not_found]
     #[at("/not-found")]
     NotFound,
@@ -158,6 +165,8 @@ fn page(route: Route) -> Html {
         }
         Route::Check => html! { <Check /> },
         Route::SignIn => html! { <SignInPage /> },
+        Route::Join => html! { <Join /> },
+        Route::Invites => html! { <Private><Invites /></Private> },
         Route::Passkeys => html! { <Private><Passkeys /></Private> },
         Route::NotFound => html! { <NotFound /> },
     }
@@ -215,10 +224,15 @@ fn Bar(props: &BarProps) -> Html {
             });
         })
     };
+    let can_invite =
+        session.info.sign_ups != SignUps::Closed && session.me.as_ref().is_some_and(|me| me.admin);
     let actions = if session.me.is_some() {
         html! {
             <UserMenu name="Your account" detail="Signed in with a passkey" on_sign_out={sign_out}>
                 <MenuItem icon={icons::KEY_ROUND} href={NavTarget::route(Route::Passkeys)}>{ "Passkeys" }</MenuItem>
+                if can_invite {
+                    <MenuItem icon={icons::USER_PLUS} href={NavTarget::route(Route::Invites)}>{ "Invite people" }</MenuItem>
+                }
             </UserMenu>
         }
     } else {

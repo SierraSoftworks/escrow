@@ -8,6 +8,8 @@
   secret salt would protect nothing. Checking happens on your own device, once the salt is released.
 - **Authors are anonymous.** An account is a passkey, with no name or email. Public records never
   mention or link accounts. The server's operator can see which seals share an account.
+- **An invite doesn't say who used it.** The administrator sees that it was used, but not when or by
+  which account.
 - **What it keeps, it has checked.** An original is stored only if it makes the proof.
 - **Withdrawing and erasing destroy the contents.** The key that everything secret was encrypted with
   is removed from the server's files before the request succeeds. The record stays, and says what
@@ -51,7 +53,7 @@ Everything is under `/api/v1`, and the types are in the `escrow-api` crate. Erro
 
 | Request | Who | What it does |
 | --- | --- | --- |
-| `GET /config` | Anyone | Shows the size limit, and whether setup is needed |
+| `GET /config` | Anyone | Shows the size limit, who can join, and whether setup is needed |
 | `GET /escrows/{proof}` | Anyone | Shows the public record, with the salt once released |
 | `GET /words/{six-words}` | Anyone | The same, found by its words |
 | `GET /escrows/{proof}/content` | Author, or anyone once released | Downloads the original |
@@ -61,13 +63,16 @@ Everything is under `/api/v1`, and the types are in the `escrow-api` crate. Erro
 | `POST /escrows/{proof}/release` | Author | Opens it to everyone |
 | `POST /escrows/{proof}/withdraw` | Author | Destroys a sealed one's contents |
 | `POST /escrows/{proof}/erase` | Author | Destroys a released one's contents |
-| `POST /auth/register/start`, `/finish` | Setup token | Makes the first account |
+| `POST /auth/register/start`, `/finish` | Depends: see below | Makes an account |
 | `POST /auth/sign-in/start`, `/finish` | Anyone | Signs in with a passkey |
 | `POST /auth/sign-out` | Signed in | Signs out |
 | `GET /me` | Signed in | Shows your account and CSRF token |
 | `GET /passkeys` | Signed in | Lists your passkeys |
 | `POST /passkeys/start`, `/finish` | Signed in | Adds another passkey |
 | `DELETE /passkeys/{id}` | Signed in | Removes one, and ends the sessions it started |
+| `GET /invites` | Administrator | Lists invites that haven't expired |
+| `POST /invites` | Administrator | Makes one, and shows its token this once |
+| `DELETE /invites/{id}` | Administrator | Cancels one |
 | `GET /health` | Anyone | Succeeds if the database is working |
 
 When you are signed in, send the `csrf_token` from `/me` in an `x-csrf-token` header with every `POST`
@@ -75,6 +80,30 @@ and `DELETE`.
 
 When you look something up by its words, check that the proof you get back makes those same words.
 Then the server can't show you a different record without you noticing.
+
+### Making an account
+
+The first account needs `setup_token`, and belongs to the administrator. After that, `sign_ups` in
+`/config` says what to send to `/auth/register/start`:
+
+| `sign_ups` | Send |
+| --- | --- |
+| `invite` | `{ "invite": "…" }` |
+| `open` | `{}`, or an invite |
+| `closed` | Nothing works |
+
+An invite is used up only when the account is made, so giving up part way doesn't waste it. A link to
+`/join#<token>` opens the page for it. The token comes after a `#` so that browsers don't send it with
+the address, which keeps it out of the logs of any proxy. Only its hash is stored.
+
+### Limits
+
+`[limits]` sets how much each account can store, how much everyone can store together, and how many
+seals an account can make in 24 hours. Going over gets the code `over_limit`. Only originals count
+towards storage, so people can always seal something by keeping the original themselves. Withdrawing a
+seal or erasing its original frees the space.
+
+On an open server, each address can start 10 accounts at once, and then one more every 10 minutes.
 
 ### Sending an original
 

@@ -4,6 +4,7 @@ mod accounts;
 pub mod error;
 mod escrows;
 mod extract;
+mod invites;
 mod submission;
 #[cfg(test)]
 mod tests;
@@ -44,6 +45,7 @@ pub struct App {
     pub setup: Setup,
     sign_in_limit: Limiter,
     lookup_limit: Limiter,
+    sign_up_limit: Limiter,
     uploads: Semaphore,
 }
 
@@ -104,6 +106,8 @@ impl App {
             setup: Setup::prepare(&server.setup_token(), db.has_users().await?)?,
             sign_in_limit: Limiter::new(20, Duration::from_secs(3)),
             lookup_limit: Limiter::new(60, Duration::from_secs(1)),
+            // A household or an office can join together, but one person can't make a crowd.
+            sign_up_limit: Limiter::new(10, Duration::from_secs(10 * 60)),
             uploads: Semaphore::new(UPLOADS),
             db,
             secrets,
@@ -115,6 +119,7 @@ impl App {
     async fn tidy(&self) -> Result<(), Error> {
         self.passkeys.prune();
         self.db.remove_expired_sessions().await?;
+        self.db.remove_expired_invites().await?;
         self.db.destroy_ended_keys().await?;
         self.db.flush().await?;
         Ok(())
@@ -203,6 +208,7 @@ fn routes(config: &mut web::ServiceConfig, app: web::Data<App>) {
                 .route("/config", web::get().to(info))
                 .configure(accounts::routes)
                 .configure(escrows::routes)
+                .configure(invites::routes)
                 .default_service(web::to(|| async {
                     Err::<HttpResponse, _>(Failure::not_found("There is nothing here."))
                 })),
@@ -229,6 +235,7 @@ async fn health(app: web::Data<App>) -> Result<HttpResponse, Failure> {
 async fn info(app: web::Data<App>) -> web::Json<ServerInfo> {
     web::Json(ServerInfo {
         setup_required: app.setup.required(),
+        sign_ups: app.config.accounts.sign_ups,
         max_content: app.config.limits.max_content,
     })
 }

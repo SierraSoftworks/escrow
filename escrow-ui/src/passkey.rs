@@ -5,7 +5,7 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use escrow_api::{Me, PasskeyChallenge, PasskeyResponse};
+use escrow_api::{Me, PasskeyChallenge, PasskeyResponse, StartRegistration};
 use js_sys::{Array, ArrayBuffer, JSON, Object, Promise, Reflect, Uint8Array};
 use serde_json::{Value, json};
 use wasm_bindgen::{JsCast, JsValue};
@@ -23,8 +23,8 @@ pub async fn sign_in() -> Result<Me> {
     api::finish_sign_in(&get(challenge).await?).await
 }
 
-pub async fn create_first_account(setup_token: String) -> Result<Me> {
-    let challenge = api::start_registration(setup_token).await?;
+pub async fn create_account(start: &StartRegistration) -> Result<Me> {
+    let challenge = api::start_registration(start).await?;
     api::finish_registration(&create(challenge).await?).await
 }
 

@@ -3,8 +3,8 @@
 use std::cell::RefCell;
 
 use escrow_api::{
-    CSRF_HEADER, DETAILS_PART, Escrow, EscrowPage, Me, NewEscrow, ORIGINAL_PART, Opening, Passkey,
-    PasskeyChallenge, PasskeyResponse, Problem, ProblemCode, Release, ServerInfo,
+    CSRF_HEADER, DETAILS_PART, Escrow, EscrowPage, Invite, Me, NewEscrow, NewInvite, ORIGINAL_PART,
+    Opening, Passkey, PasskeyChallenge, PasskeyResponse, Problem, ProblemCode, Release, ServerInfo,
     StartRegistration,
 };
 use escrow_proof::{Proof, Words};
@@ -46,8 +46,8 @@ fn remember(me: Me) -> Me {
     me
 }
 
-pub async fn start_registration(setup_token: String) -> Result<PasskeyChallenge> {
-    post("/auth/register/start", &StartRegistration { setup_token }).await
+pub async fn start_registration(start: &StartRegistration) -> Result<PasskeyChallenge> {
+    post("/auth/register/start", start).await
 }
 
 pub async fn finish_registration(answer: &PasskeyResponse) -> Result<Me> {
@@ -83,6 +83,19 @@ pub async fn finish_adding_passkey(answer: &PasskeyResponse) -> Result<()> {
 
 pub async fn remove_passkey(id: &str) -> Result<()> {
     change(Method::DELETE, &format!("/passkeys/{id}"), Body::None).await?;
+    Ok(())
+}
+
+pub async fn invites() -> Result<Vec<Invite>> {
+    get("/invites").await
+}
+
+pub async fn create_invite() -> Result<NewInvite> {
+    post("/invites", &()).await
+}
+
+pub async fn remove_invite(id: i64) -> Result<()> {
+    change(Method::DELETE, &format!("/invites/{id}"), Body::None).await?;
     Ok(())
 }
 

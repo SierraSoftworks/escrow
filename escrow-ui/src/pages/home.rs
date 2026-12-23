@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use escrow_api::{Escrow, ProblemCode, State};
+use escrow_api::{Escrow, ProblemCode, SignUps, State};
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yewi::prelude::*;
@@ -28,7 +28,7 @@ pub fn Home() -> Html {
                     <Button href={NavTarget::route(Route::Check)} icon={icons::SEARCH_CHECK}>{ "Check something" }</Button>
                 }}>{ "Find out if what you were given is what was sealed. You don't need an account." }</Card>
                 <Card title="Do you want to seal something?" level={2} footer={html! {
-                    <Button href={NavTarget::route(Route::SignIn)} variant={ButtonVariant::Primary} icon={icons::STAMP}>{ "Sign in" }</Button>
+                    <Button href={NavTarget::route(Route::SignIn)} variant={ButtonVariant::Primary} icon={icons::STAMP}>{ if session.info.sign_ups == SignUps::Open { "Sign in or join" } else { "Sign in" } }</Button>
                 }}>{ "A prediction, a document, a photo. People can see that you sealed it, but not what it is or who you are." }</Card>
             </div>
         </Page>

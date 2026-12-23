@@ -1,5 +1,7 @@
 pub mod check;
 pub mod home;
+pub mod invites;
+pub mod join;
 pub mod new;
 pub mod passkeys;
 pub mod permalink;
