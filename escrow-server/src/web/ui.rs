@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 static FILES: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../escrow-ui/dist");
 
-const NOT_BUILT: &str = "<!doctype html><title>Escrow</title><p>This copy of Escrow was built without its web pages. Run <code>trunk build --release</code> in <code>escrow-ui</code>, then build the server again.</p>";
+const NOT_BUILT: &str = "<!doctype html><html lang=\"en\"><head><title>Escrow</title></head><body><p>This copy of Escrow was built without its web pages. Run <code>trunk build --release</code> in <code>escrow-ui</code>, then build the server again.</p></body></html>";
 
 struct Page {
     html: &'static str,
