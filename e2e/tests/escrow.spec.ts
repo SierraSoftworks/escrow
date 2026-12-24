@@ -251,6 +251,31 @@ test("someone who keeps the original can't leave without the key file", async ({
   await friend.context().close();
 });
 
+test("someone can keep the original and leave the key with Escrow", async ({ browser }) => {
+  const sent: string[] = [];
+  author.on("request", (request) => sent.push(request.postData() ?? ""));
+  const text = "kept at home";
+  const link = await seal(author, { title: "Half kept", text, mine: "with Escrow's key" });
+  // Nothing is lost if they leave, so nothing stops them.
+  await expect(author.getByText("First, make sure you have your key file")).toHaveCount(0);
+  await expect(author.getByText("Escrow is keeping the key")).toBeVisible();
+  expect(sent.filter((body) => body.includes(text))).toEqual([]);
+
+  await author.goto(link.replace("/p/", "/seals/"));
+  await openSeal(author);
+  await expect(author.getByRole("alertdialog").getByText("Add your key file")).toHaveCount(0);
+  await author.getByRole("button", { name: "Show everyone" }).click();
+  await expect(author.getByText("It's open")).toBeVisible();
+
+  const friend = await visitor(browser);
+  await friend.goto(link);
+  await expect(friend.getByText("Escrow never had the original")).toBeVisible();
+  await friend.getByRole("link", { name: "Check what you were given" }).click();
+  await friend.getByLabel("What they gave you").fill(text);
+  await expect(friend.getByText("Yes, it's the same")).toBeVisible();
+  await friend.context().close();
+});
+
 test("a withdrawn seal says so", async ({ browser }) => {
   const link = await seal(author, { title: "Second thoughts", text: "never mind" });
   await author.goto(link.replace("/p/", "/seals/"));

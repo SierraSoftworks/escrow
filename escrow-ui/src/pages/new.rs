@@ -36,8 +36,7 @@ pub fn New() -> Html {
     let navigator = use_navigator().expect("pages are always inside a router");
     let draft = use_state(Draft::default);
     let label = use_state(AttrValue::default);
-    let keep = use_state(|| false);
-    let salt_only = use_state(|| false);
+    let chosen = use_state(|| Custody::Held);
     let prevent = use_state(|| true);
     // Made when the page opens, so that the seal on it is the one they will get.
     let random = use_state(|| Salt::generate().ok());
@@ -52,13 +51,14 @@ pub fn New() -> Html {
     let tried = use_state(|| false);
     let proving = use_proof(&draft, salt.as_ref());
 
-    let custody = match (*keep, *salt_only) {
-        (false, _) => Custody::Held,
-        (true, true) if !guessable => Custody::Salt,
-        (true, _) => Custody::None,
+    let custody = match *chosen {
+        // There is no salt to keep.
+        Custody::Salt if guessable => Custody::None,
+        chosen => chosen,
     };
+    let held = custody == Custody::Held;
     let limit = describe_size(session.info.max_content);
-    let too_large = custody == Custody::Held && draft.size() > session.info.max_content;
+    let too_large = held && draft.size() > session.info.max_content;
     let missing_title = label.trim().is_empty();
     let long_title = label.trim().chars().count() > MAX_LABEL_CHARS;
 
@@ -168,28 +168,39 @@ pub fn New() -> Html {
                 <Stack gap={Space::Lg}>
                     <OriginalInput draft={(*draft).clone()} text_label="Your text" kinds={["Write text", "Choose a file"]} error={original_error}
                         hint={if guessable { "Not shown to anyone until you open the seal, but they could guess it." } else { "Kept secret until you open the seal." }}
-                        file_hint={if *keep { "Photos, documents, anything.".to_owned() } else { format!("Photos, documents, anything up to {limit}.") }}
+                        file_hint={if held { format!("Photos, documents, anything up to {limit}.") } else { "Photos, documents, anything.".to_owned() }}
                         on_change={let draft = draft.clone(); move |next| draft.set(next)} />
                     <Field label="Title" hint="Not secret. People you share with will see this." error={field_error(&title_error)}>
                         <TextInput value={(*label).clone()} on_input={let label = label.clone(); move |text: String| label.set(text.into())} />
                     </Field>
                     <div class="choices">
-                        <Choice icon={if *keep { icons::SMARTPHONE } else { icons::LOCK }} question="Who keeps the original?"
-                            title={if *keep { "You keep the original" } else { "Escrow keeps the original" }}
+                        <Choice icon={if held { icons::LOCK } else { icons::SMARTPHONE }} question="Who keeps the original?"
+                            title={match custody {
+                                Custody::Held => "Escrow keeps the original",
+                                Custody::Salt => "You keep the original, and Escrow keeps the key",
+                                Custody::None if guessable => "You keep the original",
+                                Custody::None => "You keep the original and the key",
+                            }}
                             about={match custody {
                                 Custody::Held => "It's sent to us and locked away. One button shows it when you're ready.",
-                                Custody::Salt => "It never leaves this device. Escrow keeps the key, so keep an exact copy.",
+                                Custody::Salt => "It never leaves this device. Keep an exact copy.",
                                 Custody::None if guessable => "It never leaves this device. Keep an exact copy.",
                                 Custody::None => "It never leaves this device. You get a key file to look after.",
                             }}>
-                            <RadioGroup value={if *keep { "me" } else { "escrow" }} label="Who keeps the original?"
-                                on_change={let keep = keep.clone(); move |value: AttrValue| keep.set(value == "me")}>
+                            <RadioGroup label="Who keeps the original?"
+                                value={match custody { Custody::Held => "escrow", Custody::Salt => "key", Custody::None => "me" }}
+                                on_change={let chosen = chosen.clone(); move |value: AttrValue| chosen.set(match value.as_str() {
+                                    "escrow" => Custody::Held,
+                                    "key" => Custody::Salt,
+                                    _ => Custody::None,
+                                })}>
                                 <RadioCard value="escrow" description="We lock it away. When you're ready, one button shows it to everyone you shared with.">{ "Escrow keeps it safe (recommended)" }</RadioCard>
-                                <RadioCard value="me" description={if guessable || *salt_only {
-                                    "It never leaves this device. Keep an exact copy, because nobody can check your seal without it."
+                                if guessable {
+                                    <RadioCard value="me" description="It never leaves this device. Keep an exact copy, because nobody can check your seal without it.">{ "I'll keep it myself" }</RadioCard>
                                 } else {
-                                    "It never leaves this device. You get a key file to look after. If you lose it, nobody can ever open the seal."
-                                }}>{ "I'll keep it myself" }</RadioCard>
+                                    <RadioCard value="key" description="The original never leaves this device. Keep an exact copy, because nobody can check your seal without it. There's no key file to look after.">{ "I'll keep it, and Escrow keeps the key" }</RadioCard>
+                                    <RadioCard value="me" description="Nothing secret leaves this device. You get a key file to look after. If you lose it, nobody can ever open the seal.">{ "I'll keep it and the key" }</RadioCard>
+                                }
                             </RadioGroup>
                         </Choice>
                         <Choice icon={if guessable { icons::SHIELD_OFF } else { icons::SHIELD_CHECK }} question="Can people test a guess?"
@@ -223,12 +234,7 @@ pub fn New() -> Html {
                     }
                 </Stack>
             </Card>
-            <Technical {proof} salt={salt.map(|salt| AttrValue::from(salt.expose_hex().to_string()))}>
-                <DescriptionItem term="Another way" wide=true>
-                    <Checkbox checked={*salt_only} disabled={!*keep || guessable} on_change={let salt_only = salt_only.clone(); move |on| salt_only.set(on)}
-                        description="For when you keep the original yourself. You don't need the key file, because opening the seal publishes the salt.">{ "Store only the salt" }</Checkbox>
-                </DescriptionItem>
-            </Technical>
+            <Technical {proof} salt={salt.map(|salt| AttrValue::from(salt.expose_hex().to_string()))} />
         </Page>
     }
 }
