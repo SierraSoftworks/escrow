@@ -63,7 +63,7 @@ async fn depart(app: &App, oidc: &Oidc, purpose: Purpose) -> Result<HttpResponse
         )
     })?;
     Ok(HttpResponse::Ok()
-        .cookie(sso_cookie(&app.config.server, departure.binding))
+        .cookie_0_18(sso_cookie(&app.config.server, departure.binding))
         .json(SingleSignOnRedirect { url: departure.url }))
 }
 
@@ -78,7 +78,7 @@ async fn finish(
     let oidc = provider(&app)?;
     let server = &app.config.server;
     let binding = request
-        .cookie(sso_cookie_name(server))
+        .cookie_0_18(sso_cookie_name(server))
         .map(|cookie| cookie.value().to_owned())
         .unwrap_or_default();
     let (purpose, identity) = oidc
@@ -136,7 +136,7 @@ async fn finish(
             signed_in(&app, token).await?
         }
     };
-    if let Err(error) = response.add_removal_cookie(&used) {
+    if let Err(error) = response.add_removal_cookie_0_18(&used) {
         tracing::debug!(%error, "A cookie could not be removed.");
     }
     Ok(response)

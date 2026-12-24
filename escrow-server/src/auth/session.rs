@@ -7,8 +7,8 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use actix_web::cookie::time::Duration as CookieDuration;
-use actix_web::cookie::{Cookie, SameSite};
+use actix_web::cookie_0_18::time::Duration as CookieDuration;
+use actix_web::cookie_0_18::{Cookie, SameSite};
 use actix_web::dev::Payload;
 use actix_web::{FromRequest, HttpRequest, web};
 use base64::Engine;
@@ -37,7 +37,7 @@ impl Token {
 
     fn from_request(server: &Server, request: &HttpRequest) -> Option<Self> {
         request
-            .cookie(cookie_name(server))
+            .cookie_0_18(cookie_name(server))
             .map(|cookie| Self(cookie.value().to_owned()))
     }
 
@@ -73,24 +73,24 @@ pub fn ended_cookie(server: &Server) -> Cookie<'static> {
 }
 
 fn cookie(server: &Server, value: String, max_age: CookieDuration) -> Cookie<'static> {
-    Cookie::build(cookie_name(server), value)
+    Cookie::build((cookie_name(server), value))
         .path("/")
         .http_only(true)
         .secure(server.is_https())
         .same_site(SameSite::Strict)
         .max_age(max_age)
-        .finish()
+        .build()
 }
 
 /// A short-lived cookie that ties an answer from the identity provider to the browser that asked.
 pub fn sso_cookie(server: &Server, value: String) -> Cookie<'static> {
-    Cookie::build(sso_cookie_name(server), value)
+    Cookie::build((sso_cookie_name(server), value))
         .path("/")
         .http_only(true)
         .secure(server.is_https())
         .same_site(SameSite::Strict)
         .max_age(super::oidc::PATIENCE.try_into().unwrap_or_default())
-        .finish()
+        .build()
 }
 
 pub fn sso_cookie_name(server: &Server) -> &'static str {
