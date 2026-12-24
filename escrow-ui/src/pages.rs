@@ -9,3 +9,4 @@ pub mod permalink;
 pub mod returned;
 pub mod seal;
 pub mod sign_in;
+pub mod welcome;

@@ -1,0 +1,658 @@
+// The page for somebody who has just arrived, and the loop on it that shows how it works.
+@use "sass:list";
+@use "sass:math";
+
+.welcome {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(28px, 4.4vw, 56px);
+  padding-block: 40px 24px;
+}
+
+.pitch {
+  display: grid;
+  gap: 24px;
+
+  &__title.yi-heading {
+    margin: 0;
+    font-size: clamp(36px, 5vw, 54px);
+    font-weight: 600;
+    line-height: 1.08;
+  }
+
+  &__lead {
+    max-inline-size: 34em;
+    margin: 0;
+    color: var(--yi-fg-muted);
+    font-size: 18px;
+    line-height: 1.55;
+    text-wrap: pretty;
+  }
+
+  &__do {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-block: 8px;
+
+    .yi-button {
+      --yi-button-height: 60px;
+      --yi-icon-size: 24px;
+      gap: 12px;
+      padding-inline: 28px;
+      border-width: 2px;
+      border-radius: 12px;
+      font-size: 18px;
+      font-weight: 600;
+
+      &--primary {
+        box-shadow: 0 10px 24px -8px color-mix(in srgb, var(--yi-accent) 70%, transparent);
+      }
+
+      &--default {
+        --yi-button-border: var(--yi-accent);
+        --yi-button-fg: var(--yi-accent-text);
+      }
+    }
+  }
+}
+
+// ---- The loop -----------------------------------------------------------------------------------
+
+// Everything in it repeats over the same time, so that it stays in step. These are in seconds, and
+// `pages/welcome.rs` has the ones that people can go to.
+$typing: 0.9;
+$per-key: 0.085;
+$keys: 23;
+$typed: $typing + $per-key * $keys;
+$share: 3.9;
+$open: 7.5;
+$leave: 11.5;
+$return: 12.6;
+$end: 13.5;
+
+$in-and-out: cubic-bezier(0.65, 0, 0.35, 1);
+$settle: cubic-bezier(0.2, 0.8, 0.25, 1);
+$leaving: cubic-bezier(0.6, 0, 0.9, 0.4);
+$pop: cubic-bezier(0.3, 1.7, 0.5, 1);
+
+/// How far through the loop a time is.
+@function at($seconds) {
+  @return math.percentage(math.div($seconds, $end));
+}
+
+/// Repeats some keyframes. `--start` is where the clock was set.
+@mixin loop($name, $later: 0s) {
+  animation: $name #{$end}s linear calc(var(--start) + #{$later}) infinite both;
+}
+
+/// Shows something from one time to another, and hides it for the rest, without fading.
+@mixin shown($spans...) {
+  0% {
+    opacity: 0;
+    animation-timing-function: step-end;
+  }
+
+  @each $span in $spans {
+    #{at(list.nth($span, 1))} {
+      opacity: 1;
+      animation-timing-function: step-end;
+    }
+
+    #{at(list.nth($span, 2))} {
+      opacity: 0;
+      animation-timing-function: step-end;
+    }
+  }
+}
+
+.demo {
+  --start: var(--from);
+  display: grid;
+  gap: 20px;
+
+  b {
+    display: block;
+    color: var(--yi-fg);
+    font: 600 17px / 1.4 var(--yi-font-heading);
+  }
+
+  &__head {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    color: var(--yi-fg-muted);
+    font-size: 14px;
+  }
+
+  &__says {
+    margin: 0;
+    padding: 0;
+    color: var(--yi-fg-muted);
+    line-height: 1.5;
+    list-style: none;
+
+    b {
+      margin-block-end: 4px;
+      font-size: 18px;
+    }
+  }
+
+  &__steps {
+    display: flex;
+    align-items: end;
+    gap: 10px;
+
+    button {
+      display: grid;
+      flex: 1;
+      align-content: center;
+      gap: 8px;
+      min-block-size: 44px;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--yi-fg-muted);
+      font: 500 14px var(--yi-font-body);
+      text-align: start;
+      cursor: pointer;
+
+      &:hover {
+        color: var(--yi-fg);
+      }
+
+      &:focus-visible {
+        border-radius: 4px;
+        outline: 2px solid var(--yi-accent);
+        outline-offset: 3px;
+      }
+    }
+
+    .demo__hold {
+      --yi-icon-size: 20px;
+      flex: none;
+      place-content: center;
+      inline-size: 44px;
+    }
+  }
+
+  &__track {
+    display: block;
+    block-size: 4px;
+    border-radius: 2px;
+    background: var(--yi-line-strong);
+    overflow: hidden;
+  }
+
+  &__bar {
+    display: block;
+    block-size: 100%;
+    background: var(--yi-accent);
+    transform-origin: left;
+  }
+
+  &--held *,
+  &--held *::after {
+    animation-play-state: paused !important;
+  }
+}
+
+// Things that take turns in the same place.
+.swap {
+  display: grid;
+
+  > * {
+    grid-area: 1 / 1;
+  }
+
+  &--end {
+    align-items: start;
+    justify-items: end;
+  }
+}
+
+.scene {
+  container-type: inline-size;
+  position: relative;
+  block-size: 280px;
+  border-radius: 12px;
+  background: var(--yi-tone-1);
+  overflow: hidden;
+
+  &__middle,
+  .result {
+    position: absolute;
+    inset: 0;
+  }
+}
+
+// It is drawn for a width of about 340px.
+@container (max-width: 345px) {
+  .scene__middle {
+    transform: scale(0.82);
+  }
+}
+
+@container (max-width: 275px) {
+  .scene__middle {
+    transform: scale(0.69);
+  }
+}
+
+// Each is placed from the middle, and moves from there.
+.typing,
+.result__note,
+.result__seal,
+.result__words {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: 50%;
+}
+
+.typing {
+  inline-size: 272px;
+  margin: -46px 0 0 -136px;
+  @include loop(typing);
+
+  &__label {
+    display: block;
+    margin-block-end: 6px;
+    font: 500 14px / 1.4 var(--yi-font-body);
+  }
+
+  &__box {
+    position: relative;
+    block-size: 52px;
+    padding-inline: 16px;
+    border: 1px solid var(--yi-accent);
+    border-radius: 8px;
+    background: var(--yi-surface);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--yi-accent) 22%, transparent);
+    font: 18px / 50px var(--yi-font-body);
+    white-space: pre;
+  }
+
+  &__caret,
+  &__key::after {
+    position: absolute;
+    inset-block-start: 50%;
+    inline-size: 2px;
+    block-size: 24px;
+    margin-block-start: -12px;
+    background: var(--yi-accent-text);
+    content: "";
+  }
+
+  &__caret {
+    @include loop(caret-first);
+  }
+
+  // Each letter comes a little after the one before, and brings the cursor with it.
+  &__key {
+    position: relative;
+    @include loop(key, calc(var(--key) * #{$per-key}s));
+
+    &::after {
+      inset-inline-start: calc(100% + 1px);
+      @include loop(caret, calc(var(--key) * #{$per-key}s));
+    }
+
+    &:last-child::after {
+      animation-name: caret-last;
+    }
+  }
+}
+
+.result {
+  @include loop(result);
+
+  &__seal {
+    margin: -84px 0 0 -84px;
+    @include loop(result-seal);
+
+    .seal {
+      inline-size: 168px;
+      block-size: 168px;
+    }
+  }
+
+  &__words {
+    inline-size: 250px;
+    margin: 66px 0 0 -125px;
+    font: 600 20px / 1.35 var(--yi-font-heading);
+    text-align: center;
+    text-wrap: balance;
+    @include loop(result-words);
+  }
+
+  &__note {
+    display: grid;
+    place-content: center;
+    inline-size: 218px;
+    block-size: 68px;
+    margin: -34px 0 0 -109px;
+    border-radius: 8px;
+    background: var(--yi-surface);
+    box-shadow: var(--yi-shadow-card);
+    font: 18px / 1.4 var(--yi-font-body);
+    white-space: nowrap;
+    @include loop(result-note);
+  }
+
+  &__tick {
+    --yi-icon-size: 22px;
+    position: absolute;
+    inset-block-start: -15px;
+    inset-inline-end: -15px;
+    display: grid;
+    place-content: center;
+    inline-size: 34px;
+    block-size: 34px;
+    border-radius: 50%;
+    background: var(--yi-ok);
+    color: var(--yi-on-solid);
+    @include loop(result-tick);
+
+    .yi-icon {
+      stroke-width: 3;
+    }
+  }
+}
+
+@for $i from 1 through 3 {
+  .during-#{$i} {
+    @include loop(during-#{$i});
+  }
+
+  .demo__bar--#{$i} {
+    @include loop(bar-#{$i});
+  }
+
+  .demo__name--#{$i} {
+    @include loop(name-#{$i});
+  }
+}
+
+// The box leaves by the top, waits out of sight, and comes back empty from the left.
+@keyframes typing {
+  0%,
+  #{at($share)} {
+    transform: none;
+    animation-timing-function: $in-and-out;
+  }
+
+  #{at($share + 0.8)} {
+    transform: translate(0, -280px);
+    animation-timing-function: step-end;
+  }
+
+  #{at($share + 0.9)},
+  #{at($return)} {
+    transform: translate(-460px, 0);
+    animation-timing-function: ease-in-out;
+  }
+
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes key {
+  @include shown($typing ($share + 2));
+}
+
+@keyframes caret {
+  @include shown($typing ($typing + $per-key));
+}
+
+// This one waits for the last letter, so its times are that much earlier.
+@keyframes caret-last {
+  @include shown(
+    $typing ($typing + 0.5),
+    ($typing + 1) ($typing + 1.5),
+    ($typing + 2) ($typing + 2.5)
+  );
+}
+
+@keyframes caret-first {
+  0% {
+    opacity: 1;
+    animation-timing-function: step-end;
+  }
+
+  #{at(0.4)} {
+    opacity: 0;
+    animation-timing-function: step-end;
+  }
+
+  #{at(0.7)} {
+    opacity: 1;
+    animation-timing-function: step-end;
+  }
+
+  #{at($typing)} {
+    opacity: 0;
+    animation-timing-function: step-end;
+  }
+
+  #{at($return)},
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes result {
+  0%,
+  #{at($share + 0.15)} {
+    transform: translate(0, 340px);
+    animation-timing-function: $settle;
+  }
+
+  #{at($share + 1.05)},
+  #{at($leave)} {
+    transform: none;
+    animation-timing-function: $leaving;
+  }
+
+  #{at($leave + 0.6)},
+  100% {
+    transform: translate(-480px, 0);
+  }
+}
+
+@keyframes result-seal {
+  0%,
+  #{at($open)} {
+    transform: translate(0, -34px);
+    animation-timing-function: $in-and-out;
+  }
+
+  #{at($open + 1)},
+  100% {
+    transform: translate(-123px, 0) scale(0.452);
+  }
+}
+
+@keyframes result-words {
+  0%,
+  #{at($open)} {
+    opacity: 1;
+    animation-timing-function: ease-out;
+  }
+
+  #{at($open + 0.35)},
+  100% {
+    opacity: 0;
+  }
+}
+
+// It is cut off where the seal covers it, so that the seal seems to uncover it.
+@keyframes result-note {
+  0%,
+  #{at($open)} {
+    transform: translate(-29px, -34px);
+    clip-path: inset(-30px -30px -30px 224px);
+    animation-timing-function: $in-and-out;
+  }
+
+  #{at($open + 1)},
+  100% {
+    transform: translate(38px, 0);
+    clip-path: inset(-30px -30px -30px -14px);
+  }
+}
+
+@keyframes result-tick {
+  0%,
+  #{at($open + 1.2)} {
+    transform: scale(0);
+    animation-timing-function: $pop;
+  }
+
+  #{at($open + 1.65)},
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes during-1 {
+  0%,
+  #{at($share)} {
+    opacity: 1;
+  }
+
+  #{at($share + 0.3)},
+  #{at($return - 0.1)} {
+    opacity: 0;
+  }
+
+  #{at($return + 0.3)},
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes during-2 {
+  0%,
+  #{at($share + 0.1)} {
+    opacity: 0;
+  }
+
+  #{at($share + 0.5)},
+  #{at($open)} {
+    opacity: 1;
+  }
+
+  #{at($open + 0.3)},
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes during-3 {
+  0%,
+  #{at($open + 0.1)} {
+    opacity: 0;
+  }
+
+  #{at($open + 0.5)},
+  #{at($return - 0.4)} {
+    opacity: 1;
+  }
+
+  #{at($return - 0.1)},
+  100% {
+    opacity: 0;
+  }
+}
+
+@each $i, $from, $to in (1 0 $share), (2 $share $open), (3 $open $leave) {
+  @keyframes bar-#{$i} {
+    0%,
+    #{at($from)} {
+      transform: scaleX(0);
+    }
+
+    #{at($to)},
+    #{at($return - 0.1)} {
+      transform: none;
+    }
+
+    #{at($return)},
+    100% {
+      transform: scaleX(0);
+    }
+  }
+}
+
+// The name of the current stage stands out.
+@keyframes name-1 {
+  0% {
+    color: var(--yi-fg);
+    animation-timing-function: step-end;
+  }
+
+  #{at($share)} {
+    color: inherit;
+    animation-timing-function: step-end;
+  }
+
+  #{at($return)},
+  100% {
+    color: var(--yi-fg);
+  }
+}
+
+@each $i, $from, $to in (2 $share $open), (3 $open $return) {
+  @keyframes name-#{$i} {
+    0% {
+      color: inherit;
+      animation-timing-function: step-end;
+    }
+
+    #{at($from)} {
+      color: var(--yi-fg);
+      animation-timing-function: step-end;
+    }
+
+    #{at($to)},
+    100% {
+      color: inherit;
+    }
+  }
+}
+
+// Nothing moves for people who asked for that. They see each stage at its fullest instead.
+@media (prefers-reduced-motion: reduce) {
+  .demo {
+    --start: var(--still);
+
+    *,
+    *::after {
+      animation-play-state: paused !important;
+    }
+
+    .demo__hold {
+      display: none;
+    }
+  }
+}
+
+@media (max-width: 760px) {
+  .welcome {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+    padding-block: 12px 16px;
+  }
+}
+
+@media (max-width: 480px) {
+  .pitch {
+    gap: 18px;
+
+    &__do {
+      display: grid;
+    }
+  }
+}
