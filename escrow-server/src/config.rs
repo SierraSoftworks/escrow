@@ -79,6 +79,8 @@ pub struct Limits {
     pub total_storage: u64,
     /// How many seals one account may make in 24 hours.
     pub seals_per_day: u32,
+    /// How many seals everyone without an account may make in 24 hours, together. None if 0.
+    pub anonymous_seals_per_day: u32,
 }
 
 impl Default for Server {
@@ -101,6 +103,7 @@ impl Default for Limits {
             account_storage: 1 << 30,
             total_storage: 20 << 30,
             seals_per_day: 200,
+            anonymous_seals_per_day: 1000,
         }
     }
 }

@@ -85,6 +85,9 @@ pub struct DoorButtonProps {
     pub icon: IconData,
     #[prop_or_default]
     pub variant: ButtonVariant,
+    /// Fills the width that there is.
+    #[prop_or(true)]
+    pub block: bool,
     pub children: Html,
 }
 
@@ -94,7 +97,7 @@ pub fn DoorButton(props: &DoorButtonProps) -> Html {
     let (door, entry) = (&props.door, props.entry.clone());
     let trying = door.trying.as_ref();
     html! {
-        <Button class="block" size={Size::Large} variant={props.variant} icon={props.icon}
+        <Button class={classes!(props.block.then_some("block"))} size={Size::Large} variant={props.variant} icon={props.icon}
             loading={trying == Some(&entry)} disabled={trying.is_some_and(|other| *other != entry)}
             on_click={door.enter.reform(move |_: MouseEvent| entry.clone())}>{ props.children.clone() }</Button>
     }
@@ -215,7 +218,7 @@ pub fn SignIn() -> Html {
                         { small("New here? This site isn't accepting new accounts.") }
                     }
                 }
-                { small("You don't need an account to open a link or check something.") }
+                { small(if session.info.anonymous_seals { "You don't need an account to seal something, open a link or check something." } else { "You don't need an account to open a link or check something." }) }
             </SplitCard>
         </Page>
     }

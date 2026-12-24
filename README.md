@@ -7,7 +7,7 @@ it immediately. When you later reveal the original, anyone can check that it is 
 sealed.
 
 > **Status: early development.** The command line, the server and its web pages work. Anyone can
-> open a link or check something without an account.
+> seal something, open a link or check something without an account.
 
 ## Installing
 

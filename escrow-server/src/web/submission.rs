@@ -27,6 +27,9 @@ use crate::db::escrows::StoredOriginal;
 /// Slow enough for a poor connection, but not for somebody holding up the queue on purpose.
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
+/// Nobody needs longer to send a few kilobytes.
+const DETAILS_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// A request whose details have been read, and whose original (if any) has not.
 pub struct Submission<T> {
     pub details: T,
@@ -38,6 +41,12 @@ pub type SealedOriginal = (StoredOriginal, Vec<Vec<u8>>);
 
 impl<T: DeserializeOwned> Submission<T> {
     pub async fn read(request: &HttpRequest, payload: web::Payload) -> Result<Self, Failure> {
+        tokio::time::timeout(DETAILS_TIMEOUT, Self::read_details(request, payload))
+            .await
+            .map_err(|_| Failure::bad_request("The request took too long to arrive."))?
+    }
+
+    async fn read_details(request: &HttpRequest, payload: web::Payload) -> Result<Self, Failure> {
         let multipart = request
             .headers()
             .get(header::CONTENT_TYPE)

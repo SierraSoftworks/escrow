@@ -79,6 +79,19 @@ pub fn Permalink(props: &PermalinkProps) -> Html {
     let at = |at: Option<Timestamp>| at.map(date_time).unwrap_or_default();
 
     let ending = match escrow.state {
+        // Nobody has an account that could open it.
+        State::Sealed if escrow.anonymous => html! {
+            <TimelineItem title="Not shown yet" marker={TimelineMarker::Ring} meta="Whoever sealed it will send you the original.">
+                <div class="story">
+                    { small(if escrow.guessable {
+                        "It won't appear on this page. You can check it here when you have it. Anyone who guesses it can already check their guess."
+                    } else {
+                        "It won't appear on this page. You can check it here when you have it and the key file that goes with it."
+                    }) }
+                    { check("I've been sent the original") }
+                </div>
+            </TimelineItem>
+        },
         State::Sealed => html! {
             <TimelineItem title="Not opened yet" marker={TimelineMarker::Ring} meta={if held { "Come back to this link to see it." } else { "Come back to this link to find out when it is." }}>
                 <div class="story">
@@ -126,7 +139,7 @@ pub fn Permalink(props: &PermalinkProps) -> Html {
                         <div class="named"><Seal {proof} size={SealSize::Large} />{ six_words(proof) }</div>
                         { small("What's inside can't be changed without this picture and these words changing too.") }
                         { small(if escrow.state == State::Sealed {
-                            "Keep them, or a photo of them. They'll be the same when it's opened."
+                            "Keep them, or a photo of them. They'll be the same when you see what was sealed."
                         } else {
                             "Were you given them before? They should be the same."
                         }) }

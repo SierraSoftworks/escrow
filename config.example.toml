@@ -61,3 +61,7 @@ total_storage = "20GiB"
 
 # How many seals one account can make in 24 hours.
 seals_per_day = 200
+
+# People can seal something without an account, if they keep the original and the key themselves. This
+# is how many such seals everyone together can make in 24 hours. Set it to 0 to ask for an account.
+anonymous_seals_per_day = 1000

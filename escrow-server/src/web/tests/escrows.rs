@@ -240,7 +240,9 @@ async fn only_the_author_is_in_control() {
             .escrows
             .is_empty()
     );
-    let nobody = site.visitor().post("/escrows", &json!({})).await;
+    let (_, another) = sealed(b"another");
+    let details = details(&another, "none", None, None);
+    let nobody = site.visitor().post("/escrows", &details).await;
     assert_eq!(nobody.problem(), ProblemCode::SignInRequired);
 }
 
@@ -692,4 +694,103 @@ async fn a_seal_never_claims_protection_it_does_not_have() {
         author.post(&release, &body).await.problem(),
         ProblemCode::BadRequest
     );
+}
+
+fn anonymous(proof: &Proof) -> Value {
+    let mut details = details(proof, "none", None, None);
+    details["anonymous"] = json!(true);
+    details
+}
+
+#[actix_web::test]
+async fn anybody_can_seal_something_that_they_keep() {
+    let site = Site::new().await;
+    let info: escrow_api::ServerInfo = site.visitor().get("/config").await.json();
+    assert!(info.anonymous_seals);
+    let member = site.member().await;
+    let (_, proof) = sealed(b"kept at home");
+    // Even for somebody who is signed in, it belongs to nobody.
+    let (_, other) = sealed(b"also kept at home");
+    for (browser, proof) in [(site.visitor(), proof), (member.clone(), other)] {
+        let made: Escrow = browser.post("/escrows", &anonymous(&proof)).await.json();
+        assert!(made.anonymous && !made.mine);
+        assert_eq!((made.state, made.custody), (State::Sealed, Custody::None));
+
+        let found: Escrow = member.get(&format!("/escrows/{proof}")).await.json();
+        assert!(found.anonymous && !found.mine);
+        for change in ["release", "withdraw", "erase"] {
+            let path = format!("/escrows/{proof}/{change}");
+            let reply = site.visitor().post(&path, &json!({})).await;
+            assert_eq!(reply.problem(), ProblemCode::SignInRequired);
+            let reply = member.post(&path, &json!({})).await;
+            assert_eq!(reply.problem(), ProblemCode::Forbidden);
+        }
+    }
+    let list: EscrowPage = member.get("/escrows").await.json();
+    assert!(list.escrows.is_empty());
+
+    let (_, owned) = sealed(b"mine");
+    let details = details(&owned, "none", None, None);
+    let owned: Escrow = member.post("/escrows", &details).await.json();
+    assert!(!owned.anonymous && owned.mine);
+}
+
+#[actix_web::test]
+async fn nothing_is_sealed_or_kept_for_a_stranger_by_mistake() {
+    let site = Site::new().await;
+    let visitor = site.visitor();
+    let (salt, proof) = sealed(b"hello");
+
+    // Their session may have ended, and they still expect to be able to open it.
+    let expected = details(&proof, "none", None, None);
+    let reply = visitor.post("/escrows", &expected).await;
+    assert_eq!(reply.problem(), ProblemCode::SignInRequired);
+
+    let mut with_salt = details(&proof, "salt", Some(&salt), None);
+    with_salt["anonymous"] = json!(true);
+    let reply = visitor.post("/escrows", &with_salt).await;
+    assert_eq!(reply.problem(), ProblemCode::BadRequest);
+    let mut with_original = details(&proof, "held", Some(&salt), file());
+    with_original["anonymous"] = json!(true);
+    let reply = upload(&visitor, "/escrows", &with_original, b"hello").await;
+    assert_eq!(reply.problem(), ProblemCode::BadRequest);
+    let mut leaked = anonymous(&proof);
+    leaked["salt"] = json!(*salt.expose_hex());
+    let reply = visitor.post("/escrows", &leaked).await;
+    assert_eq!(reply.problem(), ProblemCode::BadRequest);
+
+    let reply = visitor.get(&format!("/escrows/{proof}")).await;
+    assert_eq!(reply.problem(), ProblemCode::NotFound);
+    assert!(!contains(&site.files(), salt.expose()));
+}
+
+#[actix_web::test]
+async fn seals_without_an_account_are_limited_and_can_be_turned_off() {
+    let site = Site::with(|config| config.limits.anonymous_seals_per_day = 0).await;
+    let info: escrow_api::ServerInfo = site.visitor().get("/config").await.json();
+    assert!(!info.anonymous_seals);
+    let seal = async |browser: &Browser| {
+        let (_, proof) = sealed(b"x");
+        browser.post("/escrows", &anonymous(&proof)).await
+    };
+    let reply = seal(&site.visitor()).await;
+    assert_eq!(reply.problem(), ProblemCode::SignInRequired);
+
+    // Everybody shares the day's allowance, but it doesn't touch anybody's own.
+    let site = Site::with(|config| config.limits.anonymous_seals_per_day = 2).await;
+    let member = site.member().await;
+    hold(&member, b"mine").await;
+    seal(&site.visitor()).await.ok();
+    seal(&site.visitor()).await.ok();
+    let reply = seal(&site.visitor()).await;
+    assert_eq!(reply.problem(), ProblemCode::OverLimit);
+    hold(&member, b"mine too").await;
+
+    // One address can't use it all up at once.
+    let site = Site::new().await;
+    for _ in 0..10 {
+        seal(&site.visitor()).await.ok();
+    }
+    let reply = seal(&site.visitor()).await;
+    assert_eq!(reply.problem(), ProblemCode::TooManyRequests);
 }

@@ -178,7 +178,11 @@ pub fn Check() -> Html {
                 action: key_button("Add key file", ButtonVariant::Default),
                 ..Answer::waiting(
                     "You also need the key file",
-                    "This seal isn't open yet, so the original isn't enough. Ask whoever sent it for the key file, or wait until they open the seal.",
+                    if record.is_some_and(|record| record.anonymous) {
+                        "The original isn't enough for this seal. Ask whoever sent it for the key file."
+                    } else {
+                        "This seal isn't open yet, so the original isn't enough. Ask whoever sent it for the key file, or wait until they open the seal."
+                    },
                 )
             },
             (_, Proving::Working) => {

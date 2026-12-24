@@ -505,6 +505,20 @@ $page: 1040px;
   border-radius: 8px;
 }
 
+.sign-in-here {
+  display: grid;
+  gap: 12px;
+  margin-block-start: 12px;
+  padding: 16px;
+  border-radius: 8px;
+  background: var(--yi-tone-1);
+  line-height: 1.5;
+
+  p {
+    margin: 0;
+  }
+}
+
 .choice {
   & + & {
     border-block-start: 1px solid var(--yi-line);

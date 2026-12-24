@@ -35,6 +35,9 @@ pub struct ServerInfo {
     pub single_sign_on: Option<SingleSignOn>,
     /// The largest original this server will keep, in bytes.
     pub max_content: u64,
+    /// Whether people can seal things without an account. See [`NewEscrow::anonymous`].
+    #[serde(default)]
+    pub anonymous_seals: bool,
 }
 
 impl ServerInfo {
@@ -138,6 +141,10 @@ pub struct NewEscrow {
     /// guesses the original can tell that they are right. `custody` can't be `salt`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub guessable: bool,
+    /// Belongs to no account, even if somebody is signed in. `custody` has to be `none`, and nobody
+    /// can release, withdraw or erase it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub anonymous: bool,
     /// Required unless `custody` is `none` or it is `guessable`, when it must be left out.
     #[serde(default, with = "salt", skip_serializing_if = "Option::is_none")]
     pub salt: Option<Salt>,
@@ -167,6 +174,10 @@ pub struct Escrow {
     /// Made without a salt, so the original alone is enough to check it, even before release.
     #[serde(default)]
     pub guessable: bool,
+    /// Belongs to no account, so it will never be released here. Whoever sealed it has to send
+    /// people the original, and the salt if there is one.
+    #[serde(default)]
+    pub anonymous: bool,
     pub state: State,
     /// When the server registered the proof.
     pub created_at: Timestamp,
