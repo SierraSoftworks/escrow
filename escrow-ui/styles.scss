@@ -883,6 +883,30 @@ $page: 1040px;
   }
 }
 
+// The narrowest phones: everything in the bar has to fit beside the rest.
+@media (max-width: 400px) {
+  .bar {
+    --yi-app-bar-gap: 6px;
+
+    padding-inline: 12px !important;
+  }
+
+  .bar__page.yi-link {
+    padding-inline: 6px;
+  }
+}
+
+// Only the logo shows, but the name stays for screen readers.
+@media (max-width: 350px) {
+  .bar .yi-app-bar__name {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
 @media print {
   .yi-app-bar,
   .yi-button,
