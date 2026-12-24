@@ -220,7 +220,7 @@ pub fn New() -> Html {
                             <Button on_click={sign_in_again}>{ "Sign in" }</Button>
                             // Going there from here would lose what they have written.
                             if let Some(sso) = &session.info.single_sign_on {
-                                <Button href={NavTarget::route(Route::SignIn)} target="_blank">{ format!("Use {} in a new tab", sso.name) }</Button>
+                                <Button href={NavTarget::route(Route::SignIn).external()}>{ format!("Use {} in a new tab", sso.name) }</Button>
                             }
                             </>
                         }}>
