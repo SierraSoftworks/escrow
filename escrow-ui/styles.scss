@@ -409,35 +409,21 @@ $page: 1040px;
   }
 }
 
-// ---- A card in two halves -----------------------------------------------------------------------
+// ---- Signing in and joining ---------------------------------------------------------------------
 
-.split-card {
+.door-card {
+  --yi-hero-card-min-height: 480px;
+  --yi-hero-card-padding: 40px;
+
+  inline-size: 100%;
   max-inline-size: 900px;
   margin: 24px auto 0;
-  overflow: hidden;
+}
 
-  > .yi-card__body {
-    display: grid;
-    grid-template-columns: 1fr 1.1fr;
-    min-block-size: 480px;
-  }
-
-  &__aside,
-  &__main {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 24px;
-    min-inline-size: 0;
-    padding: 40px;
-
-    .yi-heading {
-      margin: 0;
-    }
-  }
-
-  &__aside {
-    background: var(--yi-accent-soft);
+// The picture would push the buttons off a phone.
+@container yi-hero-card (inline-size < 40rem) {
+  .door-card .seal {
+    display: none;
   }
 }
 
@@ -739,23 +725,8 @@ $page: 1040px;
     }
   }
 
-  .split-card {
+  .door-card {
     margin-block-start: 0;
-
-    > .yi-card__body {
-      grid-template-columns: minmax(0, 1fr);
-      min-block-size: 0;
-    }
-
-    &__aside,
-    &__main {
-      gap: 18px;
-      padding: 24px;
-    }
-
-    &__aside > .seal {
-      display: none;
-    }
   }
 
   .seal--huge {

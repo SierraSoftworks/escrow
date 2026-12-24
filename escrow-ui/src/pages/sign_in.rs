@@ -7,7 +7,7 @@ use yew_router::prelude::Redirect;
 use yewi::prelude::*;
 
 use crate::app::{Route, use_session};
-use crate::components::{Page, ProblemAlert, Seal, SealSize, SplitCard, field_error, muted, small};
+use crate::components::{Page, ProblemAlert, Seal, SealSize, field_error, muted, small};
 use crate::{passkey, sso};
 
 /// The page at `/sign-in`, which moves on once there is an account.
@@ -192,7 +192,7 @@ pub fn SignIn() -> Html {
     };
     html! {
         <Page title="Sign in">
-            <SplitCard aside={promise()}>
+            <HeroCard class="door-card" aside={promise()}>
                 { card_title("Welcome") }
                 if open {
                     <SegmentedControl value={if *new_here { "new" } else { "in" }} on_change={switch} block=true label="Sign in or create an account">
@@ -219,7 +219,7 @@ pub fn SignIn() -> Html {
                     }
                 }
                 { small(if session.info.anonymous_seals { "You don't need an account to seal something, open a link or check something." } else { "You don't need an account to open a link or check something." }) }
-            </SplitCard>
+            </HeroCard>
         </Page>
     }
 }
@@ -269,7 +269,7 @@ fn SetUp() -> Html {
     };
     html! {
         <Page title="Set up">
-            <SplitCard aside={promise()}>
+            <HeroCard class="door-card" aside={promise()}>
                 { card_title("Set up Escrow") }
                 { muted("You're the first one here. Your account will be in charge of this site.") }
                 if wrong.is_none() { <ProblemAlert problem={door.problem.clone()} /> }
@@ -285,7 +285,7 @@ fn SetUp() -> Html {
                     }
                     { small("Your device will ask for your face, fingerprint or PIN. That's how you get in.") }
                 </Stack>
-            </SplitCard>
+            </HeroCard>
         </Page>
     }
 }
