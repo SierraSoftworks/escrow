@@ -5,7 +5,7 @@ use yewi::prelude::*;
 
 use crate::app::{Route, use_session};
 use crate::browser::{origin, window};
-use crate::components::{Notice, Page, ProblemAlert, SplitCard, muted, small};
+use crate::components::{Notice, Page, ProblemAlert, muted, small};
 use crate::pages::sign_in::{JoinButtons, SignIn, card_title, promise, use_door};
 
 /// The link that somebody can use to make an account.
@@ -55,13 +55,13 @@ pub fn Join() -> Html {
     };
     html! {
         <Page title="Invite">
-            <SplitCard aside={promise()}>
+            <HeroCard class="door-card" aside={promise()}>
                 { card_title("You've been invited") }
                 { muted("Make your account in a few seconds. Whoever invited you will see that the invite was used, but not which account is yours.") }
                 <ProblemAlert problem={door.problem.clone()} />
                 <JoinButtons door={door.clone()} {start} allowed={Callback::from(|sign_ups| sign_ups != SignUps::Closed)} />
                 { small("You don't need an account to open a link or check something.") }
-            </SplitCard>
+            </HeroCard>
         </Page>
     }
 }

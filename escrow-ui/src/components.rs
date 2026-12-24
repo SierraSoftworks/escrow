@@ -317,24 +317,6 @@ pub fn Page(props: &PageProps) -> Html {
 }
 
 #[derive(Properties, PartialEq)]
-pub struct SplitCardProps {
-    /// What to expect, on the tinted side. It comes first on a phone.
-    pub aside: Html,
-    pub children: Html,
-}
-
-/// A card in two halves: a promise, and somewhere to act on it.
-#[component]
-pub fn SplitCard(props: &SplitCardProps) -> Html {
-    html! {
-        <Card flush=true class="split-card">
-            <div class="split-card__aside">{ props.aside.clone() }</div>
-            <div class="split-card__main">{ props.children.clone() }</div>
-        </Card>
-    }
-}
-
-#[derive(Properties, PartialEq)]
 pub struct FileButtonProps {
     pub on_files: Callback<Vec<SelectedFile>>,
     pub children: Html,
