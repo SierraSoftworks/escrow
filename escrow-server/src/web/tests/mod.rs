@@ -11,7 +11,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use actix_web::body::MessageBody;
-use actix_web::cookie::Cookie;
+use actix_web::cookie_0_18::Cookie;
 use actix_web::dev::Service;
 use actix_web::http::header::HeaderMap;
 use actix_web::http::{Method, StatusCode};
@@ -180,7 +180,7 @@ impl Browser {
             .method(method)
             .insert_header((CSRF_HEADER, self.csrf.as_str()));
         if let Some(cookie) = &self.cookie {
-            request = request.cookie(cookie.clone());
+            request = request.cookie_0_18(cookie.clone());
         }
         request
     }
@@ -219,10 +219,14 @@ impl Browser {
 
 impl Reply {
     async fn read(response: actix_web::HttpResponse) -> Self {
+        let cookie = response
+            .cookies_0_18()
+            .next()
+            .map(|cookie| cookie.into_owned());
         Self {
             status: response.status(),
             headers: response.headers().clone(),
-            cookie: response.cookies().next().map(|cookie| cookie.into_owned()),
+            cookie,
             body: actix_web::body::to_bytes(response.into_body().boxed())
                 .await
                 .ok(),

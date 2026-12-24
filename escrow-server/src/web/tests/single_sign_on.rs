@@ -189,7 +189,7 @@ impl Browser {
     async fn come_back(&self, answer: &Value, ticket: &Cookie<'static>) -> Reply {
         let request = self
             .request(Method::POST, "/auth/single-sign-on/finish")
-            .cookie(ticket.clone())
+            .cookie_0_18(ticket.clone())
             .set_json(answer);
         self.send(request).await
     }

@@ -121,7 +121,7 @@ async fn finish_sign_in(
 async fn sign_out(app: web::Data<App>, account: Account) -> Result<HttpResponse, Failure> {
     app.db.end_session(account.token.hash()).await?;
     Ok(HttpResponse::NoContent()
-        .cookie(ended_cookie(&app.config.server))
+        .cookie_0_18(ended_cookie(&app.config.server))
         .finish())
 }
 
@@ -194,7 +194,7 @@ pub async fn signed_in(app: &App, token: Token) -> Result<HttpResponse, Failure>
         .ok_or_else(Failure::sign_in_required)?;
     let me = describe(&user, &token);
     Ok(HttpResponse::Ok()
-        .cookie(token.cookie(&app.config.server))
+        .cookie_0_18(token.cookie(&app.config.server))
         .json(me))
 }
 
