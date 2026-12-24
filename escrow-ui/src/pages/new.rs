@@ -1,6 +1,10 @@
-use escrow_api::{Custody, Escrow, MAX_LABEL_CHARS, NewEscrow, OriginalKind, Problem, ProblemCode};
+use escrow_api::{
+    Custody, Escrow, MAX_LABEL_CHARS, Me, NewEscrow, OriginalKind, Problem, ProblemCode, SignUps,
+    StartRegistration,
+};
 use escrow_proof::{Proof, Salt};
 use jiff::Timestamp;
+use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yew_router::prelude::{Redirect, use_navigator};
@@ -14,6 +18,7 @@ use crate::components::{
     save_key_file, short_link, six_words, small,
 };
 use crate::original::{Draft, OriginalInput, Proving, use_proof};
+use crate::pages::sign_in::{Door, DoorButton, Entry, use_door};
 use crate::passkey;
 
 /// A seal that was made a moment ago. The salt is here only until the page is closed.
@@ -24,6 +29,8 @@ pub struct Sealed {
     pub name: Option<String>,
     pub label: String,
     pub created_at: Timestamp,
+    /// Belongs to no account, so nobody can open it here.
+    pub anonymous: bool,
     /// Made without a salt, so there is no key to look after.
     pub guessable: bool,
     /// The key file is the only copy of the salt, and they haven't said that they have it.
@@ -36,8 +43,16 @@ pub fn New() -> Html {
     let navigator = use_navigator().expect("pages are always inside a router");
     let draft = use_state(Draft::default);
     let label = use_state(AttrValue::default);
-    let keep = use_state(|| false);
-    let salt_only = use_state(|| false);
+    // Without an account, there is nobody that Escrow could keep it for.
+    let anonymous = session.me.is_none();
+    // Signing in somewhere else doesn't change where this goes.
+    let chosen = use_state(|| {
+        if anonymous {
+            Custody::None
+        } else {
+            Custody::Held
+        }
+    });
     let prevent = use_state(|| true);
     // Made when the page opens, so that the seal on it is the one they will get.
     let random = use_state(|| Salt::generate().ok());
@@ -51,14 +66,17 @@ pub fn New() -> Html {
     let failed = use_state(|| None::<Problem>);
     let tried = use_state(|| false);
     let proving = use_proof(&draft, salt.as_ref());
+    use_sign_in_elsewhere(anonymous, session.set_me.clone());
 
-    let custody = match (*keep, *salt_only) {
-        (false, _) => Custody::Held,
-        (true, true) if !guessable => Custody::Salt,
-        (true, _) => Custody::None,
+    let custody = match *chosen {
+        _ if anonymous => Custody::None,
+        // There is no salt to keep.
+        Custody::Salt if guessable => Custody::None,
+        chosen => chosen,
     };
+    let held = custody == Custody::Held;
     let limit = describe_size(session.info.max_content);
-    let too_large = custody == Custody::Held && draft.size() > session.info.max_content;
+    let too_large = held && draft.size() > session.info.max_content;
     let missing_title = label.trim().is_empty();
     let long_title = label.trim().chars().count() > MAX_LABEL_CHARS;
 
@@ -78,7 +96,7 @@ pub fn New() -> Html {
             busy.set(true);
             failed.set(None);
             spawn_local(async move {
-                match submit(&draft, &label, custody, salt).await {
+                match submit(&draft, &label, custody, anonymous, salt).await {
                     Ok((escrow, used)) => {
                         let at_risk = custody == Custody::None && !guessable;
                         if at_risk {
@@ -91,6 +109,7 @@ pub fn New() -> Html {
                             name: draft.name(),
                             label: escrow.label.clone(),
                             created_at: escrow.created_at,
+                            anonymous,
                             guessable,
                             at_risk,
                         })));
@@ -168,29 +187,45 @@ pub fn New() -> Html {
                 <Stack gap={Space::Lg}>
                     <OriginalInput draft={(*draft).clone()} text_label="Your text" kinds={["Write text", "Choose a file"]} error={original_error}
                         hint={if guessable { "Not shown to anyone until you open the seal, but they could guess it." } else { "Kept secret until you open the seal." }}
-                        file_hint={if *keep { "Photos, documents, anything.".to_owned() } else { format!("Photos, documents, anything up to {limit}.") }}
+                        file_hint={if held { format!("Photos, documents, anything up to {limit}.") } else { "Photos, documents, anything.".to_owned() }}
                         on_change={let draft = draft.clone(); move |next| draft.set(next)} />
                     <Field label="Title" hint="Not secret. People you share with will see this." error={field_error(&title_error)}>
                         <TextInput value={(*label).clone()} on_input={let label = label.clone(); move |text: String| label.set(text.into())} />
                     </Field>
                     <div class="choices">
-                        <Choice icon={if *keep { icons::SMARTPHONE } else { icons::LOCK }} question="Who keeps the original?"
-                            title={if *keep { "You keep the original" } else { "Escrow keeps the original" }}
+                        <Choice icon={if held { icons::LOCK } else { icons::SMARTPHONE }} question="Who keeps the original?"
+                            title={match custody {
+                                Custody::Held => "Escrow keeps the original",
+                                Custody::Salt => "You keep the original, and Escrow keeps the key",
+                                Custody::None if guessable => "You keep the original",
+                                Custody::None => "You keep the original and the key",
+                            }}
                             about={match custody {
                                 Custody::Held => "It's sent to us and locked away. One button shows it when you're ready.",
-                                Custody::Salt => "It never leaves this device. Escrow keeps the key, so keep an exact copy.",
+                                Custody::Salt => "It never leaves this device. Keep an exact copy.",
+                                Custody::None if anonymous && guessable => "It never leaves this device. Sign in if you'd like Escrow to keep it.",
+                                Custody::None if anonymous => "They never leave this device. Sign in if you'd like Escrow to keep them.",
                                 Custody::None if guessable => "It never leaves this device. Keep an exact copy.",
                                 Custody::None => "It never leaves this device. You get a key file to look after.",
                             }}>
-                            <RadioGroup value={if *keep { "me" } else { "escrow" }} label="Who keeps the original?"
-                                on_change={let keep = keep.clone(); move |value: AttrValue| keep.set(value == "me")}>
-                                <RadioCard value="escrow" description="We lock it away. When you're ready, one button shows it to everyone you shared with.">{ "Escrow keeps it safe (recommended)" }</RadioCard>
-                                <RadioCard value="me" description={if guessable || *salt_only {
-                                    "It never leaves this device. Keep an exact copy, because nobody can check your seal without it."
+                            <RadioGroup label="Who keeps the original?"
+                                value={match custody { Custody::Held => "escrow", Custody::Salt => "key", Custody::None => "me" }}
+                                on_change={let chosen = chosen.clone(); move |value: AttrValue| chosen.set(match value.as_str() {
+                                    "escrow" => Custody::Held,
+                                    "key" => Custody::Salt,
+                                    _ => Custody::None,
+                                })}>
+                                <RadioCard value="escrow" disabled={anonymous} description="We lock it away. When you're ready, one button shows it to everyone you shared with.">{ if anonymous { "Escrow keeps it safe (sign in first)" } else { "Escrow keeps it safe (recommended)" } }</RadioCard>
+                                if guessable {
+                                    <RadioCard value="me" description="It never leaves this device. Keep an exact copy, because nobody can check your seal without it.">{ "I'll keep it myself" }</RadioCard>
                                 } else {
-                                    "It never leaves this device. You get a key file to look after. If you lose it, nobody can ever open the seal."
-                                }}>{ "I'll keep it myself" }</RadioCard>
+                                    <RadioCard value="key" disabled={anonymous} description="The original never leaves this device. Keep an exact copy, because nobody can check your seal without it. There's no key file to look after.">{ if anonymous { "I'll keep it, and Escrow keeps the key (sign in first)" } else { "I'll keep it, and Escrow keeps the key" } }</RadioCard>
+                                    <RadioCard value="me" description="Nothing secret leaves this device. You get a key file to look after. If you lose it, nobody can ever open the seal.">{ "I'll keep it and the key" }</RadioCard>
+                                }
                             </RadioGroup>
+                            if anonymous {
+                                <SignInHere on_enter={let chosen = chosen.clone(); move |()| chosen.set(Custody::Held)} />
+                            }
                         </Choice>
                         <Choice icon={if guessable { icons::SHIELD_OFF } else { icons::SHIELD_CHECK }} question="Can people test a guess?"
                             title={if guessable { "Guessing isn't prevented" } else { "Guessing is prevented" }}
@@ -209,7 +244,7 @@ pub fn New() -> Html {
                             <Button on_click={sign_in_again}>{ "Sign in" }</Button>
                             // Going there from here would lose what they have written.
                             if let Some(sso) = &session.info.single_sign_on {
-                                <Button href={NavTarget::route(Route::SignIn)} target="_blank">{ format!("Use {} in a new tab", sso.name) }</Button>
+                                <Button href={NavTarget::route(Route::SignIn).external()}>{ format!("Use {} in a new tab", sso.name) }</Button>
                             }
                             </>
                         }}>
@@ -223,13 +258,73 @@ pub fn New() -> Html {
                     }
                 </Stack>
             </Card>
-            <Technical {proof} salt={salt.map(|salt| AttrValue::from(salt.expose_hex().to_string()))}>
-                <DescriptionItem term="Another way" wide=true>
-                    <Checkbox checked={*salt_only} disabled={!*keep || guessable} on_change={let salt_only = salt_only.clone(); move |on| salt_only.set(on)}
-                        description="For when you keep the original yourself. You don't need the key file, because opening the seal publishes the salt.">{ "Store only the salt" }</Checkbox>
-                </DescriptionItem>
-            </Technical>
+            <Technical {proof} salt={salt.map(|salt| AttrValue::from(salt.expose_hex().to_string()))} />
         </Page>
+    }
+}
+
+/// Notices when somebody who isn't signed in does that in another tab.
+#[hook]
+fn use_sign_in_elsewhere(signed_out: bool, set_me: Callback<Option<Me>>) {
+    use_effect_with(signed_out, move |&signed_out| {
+        let look = signed_out.then(|| {
+            let look = Closure::<dyn Fn()>::new(move || {
+                let set_me = set_me.clone();
+                spawn_local(async move {
+                    if let Ok(Some(me)) = api::me().await {
+                        set_me.emit(Some(me));
+                    }
+                });
+            });
+            let _ =
+                window().add_event_listener_with_callback("focus", look.as_ref().unchecked_ref());
+            look
+        });
+        move || {
+            if let Some(look) = look {
+                let _ = window()
+                    .remove_event_listener_with_callback("focus", look.as_ref().unchecked_ref());
+            }
+        }
+    });
+}
+
+#[derive(Properties, PartialEq)]
+struct SignInHereProps {
+    /// They want an account, so that Escrow can keep what they are sealing.
+    on_enter: Callback<()>,
+}
+
+/// Ways to sign in that don't lose what somebody has written.
+#[component]
+fn SignInHere(props: &SignInHereProps) -> Html {
+    let info = use_session().info;
+    let door = use_door();
+    let door = Door {
+        enter: {
+            let (enter, on_enter) = (door.enter.clone(), props.on_enter.clone());
+            Callback::from(move |entry| {
+                on_enter.emit(());
+                enter.emit(entry);
+            })
+        },
+        ..door
+    };
+    html! {
+        <div class="sign-in-here">
+            <p><b>{ "Want Escrow to look after it?" }</b>{ " Sign in, and what you've written stays here. You can also open the seal with one button." }</p>
+            <ProblemAlert problem={door.problem.clone()} />
+            <Cluster gap={Space::Sm}>
+                <DoorButton door={door.clone()} entry={Entry::SignIn} icon={icons::FINGERPRINT_PATTERN} block=false>{ "Sign in" }</DoorButton>
+                if info.sign_ups == SignUps::Open {
+                    <DoorButton door={door.clone()} entry={Entry::Create(StartRegistration::default())} icon={icons::USER_PLUS} block=false>{ "Create an account" }</DoorButton>
+                }
+                // Going there from here would lose what they have written.
+                if let Some(sso) = &info.single_sign_on {
+                    <Button size={Size::Large} icon={icons::LOG_IN} href={NavTarget::route(Route::SignIn).external()}>{ format!("Use {} in a new tab", sso.name) }</Button>
+                }
+            </Cluster>
+        </div>
     }
 }
 
@@ -274,6 +369,7 @@ async fn submit(
     draft: &Draft,
     label: &str,
     custody: Custody,
+    anonymous: bool,
     salt: Option<Salt>,
 ) -> api::Result<(Escrow, Salt)> {
     let no_salt =
@@ -295,6 +391,7 @@ async fn submit(
             label: label.to_owned(),
             custody,
             guessable,
+            anonymous,
             salt: (custody != Custody::None && !guessable).then(|| salt.clone()),
             original: original.is_some().then(|| draft.describe()),
         };
@@ -312,7 +409,8 @@ async fn submit(
                     Err(problem(
                         "You've already sealed exactly this. You'll find it in My seals.",
                     ))
-                } else if escrow.mine {
+                } else if escrow.mine || (escrow.anonymous && anonymous && !guessable) {
+                    // Only this page knows the salt, so it can't be anybody else's.
                     Ok((escrow, salt))
                 } else {
                     Err(err)
@@ -331,8 +429,10 @@ async fn submit(
 pub fn SealedPage() -> Html {
     let session = use_session();
     let no_picture = use_state(|| false);
+    // They were at the end of a long form, and what matters most here is at the top.
+    use_effect_with((), |()| window().scroll_to_with_x_and_y(0.0, 0.0));
     let Some(sealed) = session.sealed.clone() else {
-        // The page was reloaded, so what it needs has gone. The seal itself is in the list.
+        // The page was reloaded, so what it needs has gone. If they have an account, it is in their list.
         return html! { <Redirect<Route> to={Route::Home} /> };
     };
     let words = sealed.proof.words();
@@ -353,6 +453,7 @@ pub fn SealedPage() -> Html {
                 name: sealed.name.clone(),
                 label: sealed.label.clone(),
                 created_at: sealed.created_at,
+                anonymous: sealed.anonymous,
                 guessable: sealed.guessable,
                 at_risk: false,
             })));
@@ -431,7 +532,15 @@ pub fn SealedPage() -> Html {
                     }
                 </Stack></Card>
             </div>
-            if sealed.guessable && sealed.custody == Custody::None {
+            if sealed.anonymous {
+                <Alert tone={Tone::Info} title="How to show it later">
+                    { if sealed.guessable {
+                        "Send people the original, and they can check it here. Keep an exact copy, because we don't have it. Keep the link too, because you weren't signed in and we can't find it for you."
+                    } else {
+                        "Send people the original and the key file, and they can check them here. Keep the link too, because you weren't signed in and we can't find it for you."
+                    } }
+                </Alert>
+            } else if sealed.guessable && sealed.custody == Custody::None {
                 <Alert tone={Tone::Info} title="Keep an exact copy of the original">
                     { "It's all you need to show what you sealed, and we don't have it. Even one changed letter would make it different." }
                 </Alert>

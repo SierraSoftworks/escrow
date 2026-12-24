@@ -1,6 +1,8 @@
 // yewi supplies nearly everything. This has Escrow's colour and type, and the few things that are
 // its own.
 
+@use "welcome";
+
 :root {
   --yi-accent: light-dark(#a62a63, #e887b0);
 
@@ -407,65 +409,6 @@ $page: 1040px;
   }
 }
 
-// ---- Welcome ------------------------------------------------------------------------------------
-
-.hero {
-  padding-block-start: 24px;
-
-  &__title.yi-heading {
-    margin: 0;
-    font-size: clamp(32px, 4.4vw, 48px);
-    font-weight: 600;
-    line-height: 1.12;
-    text-wrap: balance;
-  }
-
-  &__lead {
-    max-inline-size: 34em;
-    margin: 0;
-    color: var(--yi-fg-muted);
-    font-size: 18px;
-    line-height: 1.55;
-    text-wrap: pretty;
-  }
-}
-
-.step > .yi-card__body {
-  display: grid;
-  align-content: start;
-  gap: 8px;
-  padding: 24px;
-
-  .yi-heading {
-    margin: 0;
-  }
-}
-
-.stage {
-  display: grid;
-  place-items: center;
-  block-size: 150px;
-  margin-block-end: 12px;
-  border-radius: 8px;
-  background: var(--yi-tone-1);
-
-  &__note {
-    padding: 14px 18px;
-    border-radius: 6px;
-    background: var(--yi-surface);
-    box-shadow: var(--yi-shadow-card);
-  }
-
-  .named {
-    gap: 14px;
-  }
-
-  .words {
-    max-inline-size: 7.5em;
-    font-size: 17px;
-  }
-}
-
 // ---- A card in two halves -----------------------------------------------------------------------
 
 .split-card {
@@ -503,6 +446,20 @@ $page: 1040px;
 .choices {
   border: 1px solid var(--yi-line);
   border-radius: 8px;
+}
+
+.sign-in-here {
+  display: grid;
+  gap: 12px;
+  margin-block-start: 12px;
+  padding: 16px;
+  border-radius: 8px;
+  background: var(--yi-tone-1);
+  line-height: 1.5;
+
+  p {
+    margin: 0;
+  }
 }
 
 .choice {
@@ -768,10 +725,6 @@ $page: 1040px;
     }
   }
 
-  .hero {
-    padding-block-start: 8px;
-  }
-
   .ask,
   .pair,
   .versus {
@@ -819,10 +772,6 @@ $page: 1040px;
     .words {
       font-size: 18px;
     }
-  }
-
-  .stage .words {
-    font-size: 16px;
   }
 
   .row {
@@ -880,6 +829,30 @@ $page: 1040px;
     .row__text {
       flex: 1 1 140px;
     }
+  }
+}
+
+// The narrowest phones: everything in the bar has to fit beside the rest.
+@media (max-width: 400px) {
+  .bar {
+    --yi-app-bar-gap: 6px;
+
+    padding-inline: 12px !important;
+  }
+
+  .bar__page.yi-link {
+    padding-inline: 6px;
+  }
+}
+
+// Only the logo shows, but the name stays for screen readers.
+@media (max-width: 350px) {
+  .bar .yi-app-bar__name {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 

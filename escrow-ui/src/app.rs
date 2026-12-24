@@ -4,7 +4,7 @@ use escrow_api::{Me, ServerInfo};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
-use yew_router::prelude::{BrowserRouter, Redirect, Routable, use_route};
+use yew_router::prelude::{BrowserRouter, Redirect, Routable, use_navigator, use_route};
 use yewi::prelude::*;
 
 use crate::api;
@@ -158,8 +158,8 @@ fn Frame() -> Html {
 fn page(route: Route) -> Html {
     match route {
         Route::Home => html! { <Home /> },
-        Route::New => html! { <Private><New /></Private> },
-        Route::Sealed => html! { <Private><SealedPage /></Private> },
+        Route::New => html! { <Private unless_open=true><New /></Private> },
+        Route::Sealed => html! { <SealedPage /> },
         Route::Seal { words } => {
             html! { <Private><SealDetail key={words.clone()} words={words.clone()} /></Private> }
         }
@@ -181,13 +181,19 @@ fn page(route: Route) -> Html {
 
 #[derive(Properties, PartialEq)]
 struct PrivateProps {
+    /// Lets everybody in if the server takes seals from people without an account.
+    #[prop_or_default]
+    unless_open: bool,
     children: Html,
 }
 
 /// Asks for a sign-in first if there isn't one, and then carries on to the page.
 #[component]
 fn Private(props: &PrivateProps) -> Html {
-    if use_session().me.is_some() {
+    let Session { info, me, .. } = use_session();
+    let open = props.unless_open && info.anonymous_seals && !info.setup_required;
+    // The page stays as it is when they sign in on it, so they don't lose what they wrote.
+    if me.is_some() || open {
         props.children.clone()
     } else {
         html! { <SignIn /> }
@@ -208,6 +214,7 @@ struct BarProps {
 #[component]
 fn Bar(props: &BarProps) -> Html {
     let session = use_session();
+    let navigator = use_navigator().expect("the bar is always inside a router");
     if session.key_at_risk() {
         return html! { <AppBar class="bar" brand={brand()} /> };
     }
@@ -221,12 +228,17 @@ fn Bar(props: &BarProps) -> Html {
     };
     let sign_out = {
         let set_me = session.set_me.clone();
+        let sealing = props.current == Route::New;
         Callback::from(move |_: MouseEvent| {
-            let set_me = set_me.clone();
+            let (set_me, navigator) = (set_me.clone(), navigator.clone());
             spawn_local(async move {
                 // If it fails they are still signed in, and the page goes on saying so.
                 if api::sign_out().await.is_ok() {
                     set_me.emit(None);
+                    // That page would go on showing whoever is next what they were writing.
+                    if sealing {
+                        navigator.push(&Route::Home);
+                    }
                 }
             });
         })

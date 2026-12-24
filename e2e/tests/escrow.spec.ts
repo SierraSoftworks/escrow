@@ -48,9 +48,82 @@ test("the first person sets it up, and can sign out and in again", async () => {
   await expect(author.getByRole("heading", { name: "Seal it now, show it later" })).toBeVisible();
 
   // Asking for a private page asks for a sign-in, and then carries on to it.
-  await author.getByRole("link", { name: "Seal something" }).click();
+  await author.goto("/account");
   await author.getByRole("button", { name: "Use face, fingerprint or PIN" }).click();
-  await expect(author.getByRole("heading", { name: "Seal something" })).toBeVisible();
+  await expect(author.getByRole("heading", { name: "Ways to sign in" })).toBeVisible();
+});
+
+test("something can be sealed without an account", async ({ browser }) => {
+  const page = await visitor(browser);
+  const problems = watch(page);
+  await page.goto("/");
+  await page.getByRole("link", { name: "Seal something" }).click();
+  await page.getByLabel("Your text").fill("The butler did it.");
+  await page.getByLabel("Title").fill("Who did it");
+  await page.getByRole("button", { name: /^You keep the original and the key/ }).click();
+  // Escrow would keep it for them if they had an account.
+  await expect(page.getByRole("radio", { name: /Escrow keeps it safe \(sign in first\)/ })).toBeDisabled();
+  await expect(page.getByRole("radio", { name: /Escrow keeps the key/ })).toBeDisabled();
+  await expect(page.getByRole("radio", { name: "I'll keep it and the key" })).toBeChecked();
+
+  const sent: string[] = [];
+  page.on("request", (request) => sent.push(request.postData() ?? ""));
+  const [key] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Seal it" }).click(),
+  ]);
+  await expect(page.getByRole("heading", { name: "It's sealed" })).toBeVisible();
+  await expect(page.getByText("because you weren't signed in")).toBeVisible();
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  const { salt } = JSON.parse((await read(key)).toString());
+  expect(salt).toMatch(/^[0-9a-f]{64}$/);
+  for (const body of sent) {
+    expect(body).not.toContain("butler");
+    expect(body).not.toContain(salt);
+  }
+  const link = (await page.locator(".message b").innerText()).trim();
+  await page.getByRole("button", { name: "I have it" }).click();
+
+  // It isn't promised to open here, and it can be checked.
+  const reader = await visitor(browser);
+  await reader.goto(link);
+  await expect(reader.getByText("Not shown yet")).toBeVisible();
+  await reader.getByRole("link", { name: "I've been sent the original" }).click();
+  await reader.getByRole("textbox").last().fill("The butler did it.");
+  await expect(reader.getByText("The original isn't enough for this seal.")).toBeVisible();
+  const [chooser] = await Promise.all([
+    reader.waitForEvent("filechooser"),
+    reader.getByRole("button", { name: "Add key file" }).first().click(),
+  ]);
+  await chooser.setFiles(await key.path());
+  await expect(reader.getByText("Yes, it's the same")).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test("signing in while sealing keeps what was written", async () => {
+  await signOut(author);
+  await author.goto("/new");
+  await author.getByLabel("Your text").fill("Still here afterwards.");
+  await author.getByLabel("Title").fill("Kept while signing in");
+  await author.getByRole("button", { name: /^You keep the original and the key/ }).click();
+  await author.locator("main").getByRole("button", { name: "Sign in" }).click();
+  await expect(author.getByRole("radio", { name: /Escrow keeps it safe/ })).toBeChecked();
+  await expect(author.getByLabel("Your text")).toHaveValue("Still here afterwards.");
+  await author.getByRole("button", { name: "Seal it" }).click();
+  await expect(author.getByRole("heading", { name: "It's sealed" })).toBeVisible();
+  await expect(author.getByText("because you weren't signed in")).toHaveCount(0);
+
+  // What they were writing isn't left for whoever is next.
+  await author.getByRole("link", { name: "New seal" }).click();
+  await author.getByLabel("Your text").fill("Private");
+  await signOut(author);
+  await expect(author.getByRole("heading", { name: "Seal it now, show it later" })).toBeVisible();
+  await author.getByRole("link", { name: "Seal something" }).click();
+  await expect(author.getByLabel("Your text")).toHaveValue("");
+
+  await author.goto("/sign-in");
+  await author.getByRole("button", { name: "Use face, fingerprint or PIN" }).click();
+  await expect(author.getByRole("heading", { name: "Kept while signing in" })).toBeVisible();
 });
 
 test("text is sealed, shared, checked and opened", async ({ browser }) => {
@@ -248,6 +321,31 @@ test("someone who keeps the original can't leave without the key file", async ({
   await friend.goto(link);
   await expect(friend.locator(".content")).toHaveText("only I know");
   await expect(friend.getByText("Kept by whoever sealed it")).toHaveCount(0);
+  await friend.context().close();
+});
+
+test("someone can keep the original and leave the key with Escrow", async ({ browser }) => {
+  const sent: string[] = [];
+  author.on("request", (request) => sent.push(request.postData() ?? ""));
+  const text = "kept at home";
+  const link = await seal(author, { title: "Half kept", text, mine: "with Escrow's key" });
+  // Nothing is lost if they leave, so nothing stops them.
+  await expect(author.getByText("First, make sure you have your key file")).toHaveCount(0);
+  await expect(author.getByText("Escrow is keeping the key")).toBeVisible();
+  expect(sent.filter((body) => body.includes(text))).toEqual([]);
+
+  await author.goto(link.replace("/p/", "/seals/"));
+  await openSeal(author);
+  await expect(author.getByRole("alertdialog").getByText("Add your key file")).toHaveCount(0);
+  await author.getByRole("button", { name: "Show everyone" }).click();
+  await expect(author.getByText("It's open")).toBeVisible();
+
+  const friend = await visitor(browser);
+  await friend.goto(link);
+  await expect(friend.getByText("Escrow never had the original")).toBeVisible();
+  await friend.getByRole("link", { name: "Check what you were given" }).click();
+  await friend.getByLabel("What they gave you").fill(text);
+  await expect(friend.getByText("Yes, it's the same")).toBeVisible();
   await friend.context().close();
 });
 

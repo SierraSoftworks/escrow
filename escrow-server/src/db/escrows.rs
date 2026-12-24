@@ -38,7 +38,8 @@ pub struct StoredOriginal {
 
 pub struct NewStoredEscrow {
     pub proof: Proof,
-    pub user_id: UserId,
+    /// Nobody can change one that has no account.
+    pub user_id: Option<UserId>,
     pub label: String,
     pub custody: Custody,
     pub guessable: bool,
@@ -60,6 +61,7 @@ pub enum Reached {
     AccountStorage,
     TotalStorage,
     SealsPerDay,
+    AnonymousSealsPerDay,
 }
 
 pub enum Registered {
@@ -130,13 +132,19 @@ impl Database {
                     return Ok(Registered::WordsTaken);
                 }
 
-                if seals_today(tx, new.user_id)? >= limits.seals_per_day {
-                    return Ok(Registered::OverLimit(Reached::SealsPerDay));
+                let (allowed, reached) = match new.user_id {
+                    Some(_) => (limits.seals_per_day, Reached::SealsPerDay),
+                    None => (limits.anonymous_seals_per_day, Reached::AnonymousSealsPerDay),
+                };
+                if seals_today(tx, new.user_id)? >= allowed {
+                    return Ok(Registered::OverLimit(reached));
                 }
                 let (original, segments) = new.secrets.original.unzip();
                 let segments = segments.unwrap_or_default();
                 let size = total(&segments);
-                if let Some(reached) = storage_reached(tx, new.user_id, size, &limits)? {
+                if let Some(user) = new.user_id
+                    && let Some(reached) = storage_reached(tx, user, size, &limits)?
+                {
                     return Ok(Registered::OverLimit(reached));
                 }
                 tx.execute(
@@ -145,7 +153,7 @@ impl Database {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                     params![
                         new.proof.as_bytes(),
-                        new.user_id.get(),
+                        new.user_id.map(UserId::get),
                         words,
                         new.label,
                         Name(new.custody),
@@ -410,11 +418,12 @@ fn total(segments: &[Vec<u8>]) -> u64 {
     segments.iter().map(|segment| segment.len() as u64).sum()
 }
 
-fn seals_today(c: &rusqlite::Connection, user: UserId) -> rusqlite::Result<u32> {
+/// How many seals an account made in the last day, or everybody without one.
+fn seals_today(c: &rusqlite::Connection, user: Option<UserId>) -> rusqlite::Result<u32> {
     let since = Stamp::from(Timestamp::now() - SignedDuration::from_hours(24));
     c.query_row(
-        "SELECT COUNT(*) FROM escrows WHERE user_id = ?1 AND created_at > ?2",
-        (user.get(), since),
+        "SELECT COUNT(*) FROM escrows WHERE user_id IS ?1 AND created_at > ?2",
+        (user.map(UserId::get), since),
         |row| row.get(0),
     )
 }

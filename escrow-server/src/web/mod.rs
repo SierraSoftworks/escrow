@@ -53,6 +53,7 @@ pub struct App {
     lookup_limit: Limiter,
     preview_limit: Limiter,
     sign_up_limit: Limiter,
+    anonymous_limit: Limiter,
     uploads: Semaphore,
     pictures: Semaphore,
 }
@@ -122,6 +123,7 @@ impl App {
             preview_limit: Limiter::new(60, Duration::from_secs(1)),
             // A household or an office can join together, but one person can't make a crowd.
             sign_up_limit: Limiter::new(10, Duration::from_secs(10 * 60)),
+            anonymous_limit: Limiter::new(10, Duration::from_secs(5 * 60)),
             uploads: Semaphore::new(UPLOADS),
             pictures: Semaphore::new(PICTURES),
             db,
@@ -271,6 +273,7 @@ async fn info(app: web::Data<App>) -> web::Json<ServerInfo> {
             sign_ups: app.config.oidc_sign_ups(),
         }),
         max_content: app.config.limits.max_content,
+        anonymous_seals: app.config.limits.anonymous_seals_per_day > 0,
     })
 }
 

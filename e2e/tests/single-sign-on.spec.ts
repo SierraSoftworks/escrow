@@ -32,11 +32,9 @@ test("a passkey account can be linked to single sign-on", async ({ page }) => {
 
   // Asking for a private page asks for a sign-in, and then carries on to it.
   await signOut(page);
-  await page.goto("/new");
+  await page.goto("/account");
   await page.getByRole("button", { name: "Use Example" }).click();
   await be(page, "Ada");
-  await expect(page.getByRole("heading", { name: "Seal something" })).toBeVisible();
-  await page.goto("/account");
   await expect(page.getByRole("heading", { name: "Passkey 1" })).toBeVisible();
   expect(problems).toEqual([]);
 });
@@ -74,6 +72,26 @@ test("a single sign-on account can gain a passkey", async ({ browser, baseURL })
   await expect(page.getByText("Add a second way in")).toBeVisible();
   await expect(page.getByRole("button", { name: "Connect Example" })).toBeVisible();
   expect(problems).toEqual([]);
+});
+
+test("signing in in another tab keeps what was being sealed", async ({ browser, baseURL }) => {
+  const page = await visitor(browser);
+  await page.goto(`${baseURL}/new`);
+  await page.getByLabel("Your text").fill("Still here");
+  await page.getByRole("button", { name: /^You keep the original and the key/ }).click();
+  const [tab] = await Promise.all([
+    page.context().waitForEvent("page"),
+    page.getByRole("link", { name: /Use Example in a new tab/ }).click(),
+  ]);
+  await tab.getByRole("button", { name: "Use Example" }).click();
+  await be(tab, "Ada");
+  await expect(tab.getByRole("button", { name: "Account menu" })).toBeVisible();
+  await tab.close();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  // They may still want to keep it themselves, so nothing is chosen for them.
+  await expect(page.getByRole("radio", { name: /Escrow keeps it safe/ })).toBeEnabled();
+  await expect(page.getByRole("radio", { name: "I'll keep it and the key" })).toBeChecked();
+  await expect(page.getByLabel("Your text")).toHaveValue("Still here");
 });
 
 test("an invite can be used with single sign-on", async ({ browser, baseURL }) => {

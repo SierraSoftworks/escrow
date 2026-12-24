@@ -12,6 +12,9 @@
   The exception is a seal with no salt, which can be made only once: a second try is refused.
 - **Authors are anonymous.** An account is a passkey, with no name or email. Public records never
   mention or link accounts. The server's operator can see which seals share an account.
+- **You don't need an account to seal something.** The server then keeps only the public record, which
+  says that it is `anonymous`. Nobody can release, withdraw or erase it here, so you show it by sending
+  people the original and the salt.
 - **Single sign-on is less private.** Escrow asks the identity provider for no name or email, and
   stores only a hash of its ID for the person. But the provider knows who signs in to Escrow, and an
   operator who knows someone's ID there can work out which account is theirs. A passkey avoids this.
@@ -63,13 +66,13 @@ Everything is under `/api/v1`, and the types are in the `escrow-api` crate. Erro
 
 | Request | Who | What it does |
 | --- | --- | --- |
-| `GET /config` | Anyone | Shows the size limit, who can join, and whether setup is needed |
+| `GET /config` | Anyone | Shows the size limit, who can join, whether you need an account to seal something, and whether setup is needed |
 | `GET /escrows/{proof}` | Anyone | Shows the public record, with the salt once released |
 | `GET /words/{six-words}` | Anyone | The same, found by its words |
 | `GET /escrows/{proof}/content` | Author, or anyone once released | Downloads the original |
 | `GET /escrows/{proof}/opening` | Author | Shows the salt and details of what the server holds |
 | `GET /escrows?sealed={true or false}&before={proof}` | Signed in | Lists your own seals, newest first. `sealed` picks those still sealed, or the rest by when they last changed |
-| `POST /escrows` | Signed in | Seals something |
+| `POST /escrows` | Signed in, or anyone if `anonymous` | Seals something |
 | `POST /escrows/{proof}/release` | Author | Opens it to everyone |
 | `POST /escrows/{proof}/withdraw` | Author | Destroys a sealed one's contents |
 | `POST /escrows/{proof}/erase` | Author | Destroys a released one's contents |
@@ -145,6 +148,9 @@ seals an account can make in 24 hours. Going over gets the code `over_limit`. On
 towards storage, so people can always seal something by keeping the original themselves. Withdrawing a
 seal or erasing its original frees the space.
 
+Everyone without an account shares `anonymous_seals_per_day`. If it is 0, only people with an account
+can seal things. Each address can make 10 of these seals at once, and then one more every 5 minutes.
+
 On an open server, each address can start 10 accounts at once, and then one more every 10 minutes.
 
 ### Sending an original
@@ -164,6 +170,11 @@ with that JSON in a part called `details`, followed by the exact bytes in a part
 
 A request that contradicts itself is refused, and nothing in it is stored. For example, the server
 won't accept a salt if `custody` is `none`.
+
+To seal something without an account, send `"anonymous": true` with `"custody": "none"`. Without it, a
+request from someone who isn't signed in gets `sign_in_required`, so that nobody whose session has
+ended makes a seal that they can't open. It has the same effect if you are signed in: the seal isn't
+yours.
 
 ## Storage
 

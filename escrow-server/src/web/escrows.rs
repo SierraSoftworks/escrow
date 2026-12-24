@@ -82,7 +82,7 @@ async fn mine(
 
 async fn seal(
     app: web::Data<App>,
-    account: Account,
+    account: Result<Account, Failure>,
     request: HttpRequest,
     payload: web::Payload,
 ) -> Result<HttpResponse, Failure> {
@@ -92,9 +92,28 @@ async fn seal(
         label,
         custody,
         guessable,
+        anonymous,
         salt,
         original,
     } = submission.details.clone();
+    // Never assumed from there being no account: a session may have ended while they were writing,
+    // and then they would lose control of it without knowing.
+    let account = match anonymous {
+        true => None,
+        false => Some(account?),
+    };
+    let user = account.as_ref().map(|account| &account.user);
+    if anonymous {
+        if app.config.limits.anonymous_seals_per_day == 0 {
+            return Err(Failure::sign_in_required());
+        }
+        if custody != Custody::None {
+            return Err(Failure::bad_request(
+                "The server only keeps things for people who are signed in. Nothing was stored.",
+            ));
+        }
+        limit(&app.anonymous_limit, &app, &request)?;
+    }
     let label = valid_label(&label)?;
 
     let salt = match (guessable, custody, salt) {
@@ -117,7 +136,8 @@ async fn seal(
             if app.db.escrow(proof).await?.is_some() {
                 return Err(already_sealed(guessable));
             }
-            check_room(&app, &account, &request).await?;
+            let account = account.as_ref().ok_or_else(Failure::sign_in_required)?;
+            check_room(&app, account, &request).await?;
             let (store, key) = new_key(&app)?;
             let sealed = submission
                 .seal_original(&app, &store, &proof, &salt, original)
@@ -163,7 +183,7 @@ async fn seal(
         .register(
             NewStoredEscrow {
                 proof,
-                user_id: account.user.id,
+                user_id: user.map(|user| user.id),
                 label,
                 custody,
                 guessable,
@@ -173,9 +193,7 @@ async fn seal(
         )
         .await?;
     match registered {
-        Registered::Yes(row) => {
-            Ok(HttpResponse::Created().json(describe(&app, &row, Some(&account.user)).await?))
-        }
+        Registered::Yes(row) => Ok(HttpResponse::Created().json(describe(&app, &row, user).await?)),
         Registered::AlreadySealed => Err(already_sealed(guessable)),
         Registered::OverLimit(reached) => Err(over_limit(reached)),
         Registered::WordsTaken => Err(Failure::conflict(
@@ -419,6 +437,7 @@ async fn describe(app: &App, row: &StoredEscrow, viewer: Option<&User>) -> Resul
         label: row.label.clone(),
         custody: row.custody,
         guessable: row.guessable,
+        anonymous: row.user_id.is_none(),
         state: row.state,
         created_at: row.created_at,
         released_at: row.released_at,
@@ -542,6 +561,9 @@ fn over_limit(reached: Reached) -> Failure {
         }
         Reached::SealsPerDay => {
             "You've made as many seals as you can in one day. Please try again tomorrow."
+        }
+        Reached::AnonymousSealsPerDay => {
+            "Too many people have sealed things here today without signing in. Sign in, or try again tomorrow."
         }
     };
     Failure::conflict(ProblemCode::OverLimit, message)

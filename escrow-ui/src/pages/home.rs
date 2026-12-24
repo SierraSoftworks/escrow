@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 
 use escrow_api::{Escrow, EscrowPage, ProblemCode, State};
-use escrow_proof::{Salt, prove};
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yewi::prelude::*;
@@ -10,11 +9,11 @@ use crate::api;
 use crate::app::{Route, use_session};
 use crate::browser::date;
 use crate::components::{
-    Load, Page, ProblemAlert, Seal, SealSize, Shared, Width, muted, short_link, six_words,
-    subheading, use_load,
+    Load, Page, ProblemAlert, Seal, SealSize, Shared, Width, short_link, subheading, use_load,
 };
 use crate::pages::account::use_sign_out_when_expired;
 use crate::pages::sign_in::SignIn;
+use crate::pages::welcome::Welcome;
 
 #[component]
 pub fn Home() -> Html {
@@ -25,47 +24,6 @@ pub fn Home() -> Html {
         html! { <SignIn /> }
     } else {
         html! { <Welcome /> }
-    }
-}
-
-const EXAMPLE: &str = "Northfield will win 2-1";
-
-/// What it is all for, for somebody who has just arrived.
-#[component]
-fn Welcome() -> Html {
-    let example = use_memo((), |()| {
-        prove(&Salt::from_bytes([7; 32]), EXAMPLE.as_bytes())
-    });
-    let step = |stage: Html, title: &'static str, text: &'static str| {
-        html! {
-            <Card class="step">
-                <div class="stage">{ stage }</div>
-                { subheading(title) }
-                { muted(text) }
-            </Card>
-        }
-    };
-    html! {
-        <Page title="Welcome">
-            <Stack gap={Space::Xxl} class="hero">
-                <div class="centred">
-                    <Heading level={HeadingLevel::H1} class="hero__title">{ "Seal it now, show it later" }</Heading>
-                    <p class="hero__lead">{ "Lock in what you know today. When you show it, anyone can tell it hasn't changed." }</p>
-                    <Cluster justify={Justify::Center} gap={Space::Md}>
-                        <Button size={Size::Large} variant={ButtonVariant::Primary} icon={icons::STAMP} href={NavTarget::route(Route::New)}>{ "Seal something" }</Button>
-                        <Button size={Size::Large} icon={icons::SEARCH_CHECK} href={NavTarget::route(Route::Check)}>{ "Check something" }</Button>
-                    </Cluster>
-                </div>
-                <Grid min="17rem" gap={Space::Lg}>
-                    { step(html! { <div class="stage__note">{ EXAMPLE }</div> },
-                        "You seal it", "Text, a photo or any file. Nobody else can see what it is.") }
-                    { step(html! { <div class="named"><Seal proof={*example} size={SealSize::Medium} />{ six_words(*example) }</div> },
-                        "You share its picture and words", "They belong to exactly what you sealed. Change one letter and both change.") }
-                    { step(html! { <Pill tone={Tone::Ok} bold=true>{ "Exactly what was sealed" }</Pill> },
-                        "You open it when you're ready", "Everyone with your link sees it, and sees that it never changed.") }
-                </Grid>
-            </Stack>
-        </Page>
     }
 }
 

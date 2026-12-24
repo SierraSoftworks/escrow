@@ -64,7 +64,7 @@ export async function seal(
     file,
     mine,
     guessable,
-  }: { title: string; text?: string; file?: string; mine?: boolean; guessable?: boolean },
+  }: { title: string; text?: string; file?: string; mine?: boolean | "with Escrow's key"; guessable?: boolean },
 ): Promise<string> {
   await page.getByRole("link", { name: "New seal" }).click();
   if (file) {
@@ -77,7 +77,13 @@ export async function seal(
   if (guessable) await allowGuessing(page);
   if (mine) {
     await page.getByRole("button", { name: /^Escrow keeps the original/ }).click();
-    await page.getByRole("radio", { name: "I'll keep it myself" }).check({ force: true });
+    const choice =
+      mine === "with Escrow's key"
+        ? "I'll keep it, and Escrow keeps the key"
+        : guessable
+          ? "I'll keep it myself"
+          : "I'll keep it and the key";
+    await page.getByRole("radio", { name: choice }).check({ force: true });
   }
   await expect(page.locator(".words")).toBeVisible();
   await page.getByRole("button", { name: "Seal it" }).click();
