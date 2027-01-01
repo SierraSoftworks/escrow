@@ -23,6 +23,12 @@ pub const MAX_LABEL_CHARS: usize = 200;
 /// The longest file name an escrow may keep, in characters.
 pub const MAX_NAME_CHARS: usize = 255;
 
+/// How long an escrow is kept if its author doesn't say, in days, unless the server allows less.
+pub const DEFAULT_KEEP_DAYS: u32 = 90;
+
+/// The soonest that an escrow may expire, in days from when that is chosen.
+pub const MIN_KEEP_DAYS: u32 = 1;
+
 /// What anyone may know about this server before signing in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerInfo {
@@ -35,12 +41,16 @@ pub struct ServerInfo {
     pub single_sign_on: Option<SingleSignOn>,
     /// The largest original this server will keep, in bytes.
     pub max_content: u64,
-    /// Whether people can seal things without an account. See [`NewEscrow::anonymous`].
-    #[serde(default)]
-    pub anonymous_seals: bool,
+    /// The latest that an escrow may expire, in days from when that is chosen.
+    pub max_keep_days: u32,
 }
 
 impl ServerInfo {
+    /// How long an escrow is kept if its author doesn't say, in days.
+    pub fn default_keep_days(&self) -> u32 {
+        DEFAULT_KEEP_DAYS.min(self.max_keep_days)
+    }
+
     /// Who may make an account with single sign-on.
     pub fn single_sign_on_sign_ups(&self) -> SignUps {
         self.single_sign_on
@@ -141,10 +151,10 @@ pub struct NewEscrow {
     /// guesses the original can tell that they are right. `custody` can't be `salt`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub guessable: bool,
-    /// Belongs to no account, even if somebody is signed in. `custody` has to be `none`, and nobody
-    /// can release, withdraw or erase it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub anonymous: bool,
+    /// When to forget it. See [`Escrow::expires_at`]. If this is missing it is kept for
+    /// [`ServerInfo::default_keep_days`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<Timestamp>,
     /// Required unless `custody` is `none` or it is `guessable`, when it must be left out.
     #[serde(default, with = "salt", skip_serializing_if = "Option::is_none")]
     pub salt: Option<Salt>,
@@ -165,6 +175,13 @@ pub struct Release {
     pub original: Option<NewOriginal>,
 }
 
+/// `POST /api/v1/escrows/{proof}/expiry`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Expiry {
+    pub expires_at: Timestamp,
+}
+
 /// An escrow as anyone with its link sees it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Escrow {
@@ -175,7 +192,8 @@ pub struct Escrow {
     #[serde(default)]
     pub guessable: bool,
     /// Belongs to no account, so it will never be released here. Whoever sealed it has to send
-    /// people the original, and the salt if there is one.
+    /// people the original, and the salt if there is one. Only old ones are like this: now a seal
+    /// without an account has no record at all.
     #[serde(default)]
     pub anonymous: bool,
     pub state: State,
@@ -186,6 +204,11 @@ pub struct Escrow {
     /// When it was withdrawn or erased.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<Timestamp>,
+    /// When the server forgets everything about it, including that it existed. A link that carries
+    /// the whole proof goes on working, as one to a seal without a record. Missing if it was made
+    /// before there were expiry dates, and then it is kept until its author chooses one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<Timestamp>,
     /// Present only while the escrow is released.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opening: Option<Opening>,

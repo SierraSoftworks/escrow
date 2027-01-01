@@ -54,14 +54,16 @@ sign_ups = "invite"
 # the original themselves.
 max_content = "32MiB"
 
-# How much space one account's originals can take up, and everyone's together. Withdrawing a seal or
-# deleting its original frees its space.
+# How much space one account's originals can take up, and everyone's together. Withdrawing a seal,
+# deleting its original or letting it expire frees its space.
 account_storage = "1GiB"
 total_storage = "20GiB"
 
 # How many seals one account can make in 24 hours.
 seals_per_day = 200
 
-# People can seal something without an account, if they keep the original and the key themselves. This
-# is how many such seals everyone together can make in 24 hours. Set it to 0 to ask for an account.
-anonymous_seals_per_day = 1000
+# The longest that anyone can have a seal kept, in days, up to 36500. Each seal has a date when the
+# server forgets everything about it. Its author chooses that, and can change it later. If they don't,
+# it is 90 days, or this if it is less. Seals from before there were dates are kept until their author
+# chooses one.
+max_keep_days = 365

@@ -53,13 +53,17 @@ pub struct App {
     lookup_limit: Limiter,
     preview_limit: Limiter,
     sign_up_limit: Limiter,
-    anonymous_limit: Limiter,
     uploads: Semaphore,
     pictures: Semaphore,
 }
 
 impl App {
     pub async fn new(config: Config) -> Result<Self, Error> {
+        if config.limits.anonymous_seals_per_day.is_some() {
+            tracing::warn!(
+                "[limits] anonymous_seals_per_day no longer does anything, so you can remove it. Seals made without an account aren't stored."
+            );
+        }
         let server = &config.server;
         let mut folder = std::fs::DirBuilder::new();
         folder.recursive(true);
@@ -123,13 +127,26 @@ impl App {
             preview_limit: Limiter::new(60, Duration::from_secs(1)),
             // A household or an office can join together, but one person can't make a crowd.
             sign_up_limit: Limiter::new(10, Duration::from_secs(10 * 60)),
-            anonymous_limit: Limiter::new(10, Duration::from_secs(5 * 60)),
             uploads: Semaphore::new(UPLOADS),
             pictures: Semaphore::new(PICTURES),
             db,
             secrets,
             config,
         })
+    }
+
+    /// What anyone may know about this server.
+    fn info(&self) -> ServerInfo {
+        ServerInfo {
+            setup_required: self.setup.required(),
+            sign_ups: self.config.accounts.sign_ups,
+            single_sign_on: self.config.oidc.as_ref().map(|oidc| SingleSignOn {
+                name: oidc.name.clone(),
+                sign_ups: self.config.oidc_sign_ups(),
+            }),
+            max_content: self.config.limits.max_content,
+            max_keep_days: self.config.limits.max_keep_days,
+        }
     }
 
     /// The identity provider in use now.
@@ -149,6 +166,7 @@ impl App {
         self.db.remove_expired_sessions().await?;
         self.db.remove_expired_invites().await?;
         self.db.destroy_ended_keys().await?;
+        self.db.remove_expired().await?;
         self.db.flush().await?;
         Ok(())
     }
@@ -254,7 +272,8 @@ fn routes(config: &mut web::ServiceConfig, app: web::Data<App>) {
                 .route("/robots.txt", web::get().to(ui::robots))
                 .route("/p/{words}", web::get().to(preview::page))
                 .route("/p/{words}/{proof}", web::get().to(preview::page))
-                .route("/preview/{words}.png", web::get().to(preview::picture))
+                .route("/s/{words}/{proof}", web::get().to(preview::page))
+                .route("/preview/{name}.png", web::get().to(preview::picture))
                 .default_service(web::get().to(ui::serve)),
         );
 }
@@ -265,20 +284,13 @@ async fn health(app: web::Data<App>) -> Result<HttpResponse, Failure> {
 }
 
 async fn info(app: web::Data<App>) -> web::Json<ServerInfo> {
-    web::Json(ServerInfo {
-        setup_required: app.setup.required(),
-        sign_ups: app.config.accounts.sign_ups,
-        single_sign_on: app.config.oidc.as_ref().map(|oidc| SingleSignOn {
-            name: oidc.name.clone(),
-            sign_ups: app.config.oidc_sign_ups(),
-        }),
-        max_content: app.config.limits.max_content,
-        anonymous_seals: app.config.limits.anonymous_seals_per_day > 0,
-    })
+    web::Json(app.info())
 }
 
 fn no_such_escrow() -> Failure {
-    Failure::not_found("There is no seal here. Check the link or the words and try again.")
+    Failure::not_found(
+        "There is no seal here. It may have expired, or there may be a mistake in the link or the words.",
+    )
 }
 
 pub fn is_read_only(method: &Method) -> bool {

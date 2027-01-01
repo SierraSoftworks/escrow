@@ -3,6 +3,9 @@
 //! A preview has only what the public page has at any time: the title, the words, the picture and
 //! when it was sealed. It leaves out whether the seal has been opened, because apps keep previews
 //! and wouldn't notice when that changes.
+//!
+//! A link that carries the whole proof has a preview even if there is no record of it. That one has
+//! only the words and the picture, which come from the proof.
 
 use std::fmt::Write as _;
 use std::sync::LazyLock;
@@ -30,43 +33,74 @@ static FONTS: LazyLock<FontdbResolver> = LazyLock::new(|| {
 
 /// The page of a seal. If there is anything wrong with the link, the page itself will say so.
 pub async fn page(app: web::Data<App>, request: HttpRequest) -> HttpResponse {
-    ui::page(&find(&app, &request).await.map_or_else(String::new, |row| {
-        describe(&app.config.server.base_url, &row)
-    }))
+    ui::page(&tags(&app, &request).await.unwrap_or_default())
 }
 
-async fn find(app: &App, request: &HttpRequest) -> Option<StoredEscrow> {
-    let reference = Reference::parse(request.path()).ok()?;
+async fn tags(app: &App, request: &HttpRequest) -> Option<String> {
+    let link = request.path();
+    let reference = Reference::parse(link).ok()?;
     limit(&app.preview_limit, app, request).ok()?;
+    let base = &app.config.server.base_url;
+    if let Reference::Proof(proof) = reference
+        && Reference::is_standalone(link)
+    {
+        // There may be a record of somebody else's seal with this proof, so don't look.
+        return Some(describe(base, "s", reference, &proof, None));
+    }
+
     let row = match app.db.escrow_by_words(reference.words()).await {
-        Ok(row) => row?,
+        Ok(row) => row,
         Err(error) => {
             tracing::warn!("{}", human_errors::pretty(&error));
             return None;
         }
     };
-    match reference {
-        Reference::Proof(proof) if proof != row.proof => None,
-        _ => Some(row),
-    }
+    let (proof, row) = match (reference, row) {
+        (Reference::Words(_), None) => return None,
+        (Reference::Words(_), Some(row)) => (row.proof, Some(row)),
+        (Reference::Proof(proof), row) => (proof, row.filter(|row| row.proof == proof)),
+    };
+    Some(describe(base, "p", reference, &proof, row.as_ref()))
 }
 
-fn describe(base: &Url, row: &StoredEscrow) -> String {
-    let words = row.proof.words();
-    let sealed = row.created_at.strftime("%-d %B %Y");
+/// The tags for a link, which goes on being the same kind of link in them.
+fn describe(
+    base: &Url,
+    kind: &str,
+    link: Reference,
+    proof: &Proof,
+    row: Option<&StoredEscrow>,
+) -> String {
+    let words = proof.words();
+    let (title, about) = match row {
+        Some(row) => (
+            format!("Sealed: {}", row.label),
+            format!(
+                "{}. Sealed on {}.",
+                words.spaced(),
+                row.created_at.strftime("%-d %B %Y")
+            ),
+        ),
+        None => (
+            "Something sealed".to_owned(),
+            format!("{}.", words.spaced()),
+        ),
+    };
+    // A picture named by the whole proof can still be drawn once there is no record.
+    let (path, picture) = match link {
+        Reference::Proof(_) => (format!("{kind}/{words}/{}", proof.to_hex()), proof.to_hex()),
+        Reference::Words(_) => (format!("{kind}/{words}"), words.to_string()),
+    };
     let address = |path: String| base.join(&path).map(String::from).unwrap_or_default();
     let (width, height) = (Card::WIDTH.to_string(), Card::HEIGHT.to_string());
 
     let tags = [
         ("og:type", "website".to_owned()),
         ("og:site_name", "Escrow".to_owned()),
-        ("og:url", address(format!("p/{words}"))),
-        ("og:title", format!("Sealed: {}", row.label)),
-        (
-            "og:description",
-            format!("{}. Sealed on {sealed}.", words.spaced()),
-        ),
-        ("og:image", address(format!("preview/{words}.png"))),
+        ("og:url", address(path)),
+        ("og:title", title),
+        ("og:description", about),
+        ("og:image", address(format!("preview/{picture}.png"))),
         ("og:image:type", "image/png".to_owned()),
         ("og:image:width", width),
         ("og:image:height", height),
@@ -74,7 +108,7 @@ fn describe(base: &Url, row: &StoredEscrow) -> String {
             "og:image:alt",
             format!(
                 "A seal: {}. Its six words are {}.",
-                SealArt::new(&row.proof).describe(),
+                SealArt::new(proof).describe(),
                 words.spaced()
             ),
         ),
@@ -97,16 +131,21 @@ fn escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// The picture in a preview.
+/// The picture in a preview, named by the six words of a record or by any whole proof.
 pub async fn picture(
     app: web::Data<App>,
     request: HttpRequest,
-    words: web::Path<String>,
+    name: web::Path<String>,
 ) -> Result<HttpResponse, Failure> {
     limit(&app.preview_limit, &app, &request)?;
-    let words: Words = words.parse().map_err(|_| no_such_escrow())?;
-    let row = app.db.escrow_by_words(words).await?;
-    let proof = row.ok_or_else(no_such_escrow)?.proof;
+    let proof = match name.parse::<Proof>() {
+        Ok(proof) => proof,
+        Err(_) => {
+            let words: Words = name.parse().map_err(|_| no_such_escrow())?;
+            let row = app.db.escrow_by_words(words).await?;
+            row.ok_or_else(no_such_escrow)?.proof
+        }
+    };
 
     let base = &app.config.server.base_url;
     let site = base[url::Position::BeforeHost..url::Position::AfterPort].to_owned();

@@ -1,4 +1,7 @@
 //! Escrows and the encrypted originals that belong to them.
+//!
+//! From the moment an escrow expires, everything here treats it as if it had already gone. It is
+//! really deleted a little later, by [`Database::remove_expired`].
 
 use escrow_api::{Custody, State};
 use escrow_proof::{Proof, Words};
@@ -15,6 +18,7 @@ use crate::crypto::{KeyId, Sealed};
 #[derive(Debug, Clone)]
 pub struct StoredEscrow {
     pub proof: Proof,
+    /// Missing if it was made without an account, which used to be possible. Nobody can change it.
     pub user_id: Option<UserId>,
     pub label: String,
     pub custody: Custody,
@@ -27,6 +31,8 @@ pub struct StoredEscrow {
     pub created_at: Timestamp,
     pub released_at: Option<Timestamp>,
     pub ended_at: Option<Timestamp>,
+    /// Missing if it was made before there were expiry dates.
+    pub expires_at: Option<Timestamp>,
 }
 
 /// The sealed key to an original's content, and its sealed description.
@@ -38,11 +44,11 @@ pub struct StoredOriginal {
 
 pub struct NewStoredEscrow {
     pub proof: Proof,
-    /// Nobody can change one that has no account.
-    pub user_id: Option<UserId>,
+    pub user_id: UserId,
     pub label: String,
     pub custody: Custody,
     pub guessable: bool,
+    pub expires_at: Timestamp,
     pub secrets: NewSecrets,
 }
 
@@ -61,7 +67,6 @@ pub enum Reached {
     AccountStorage,
     TotalStorage,
     SealsPerDay,
-    AnonymousSealsPerDay,
 }
 
 pub enum Registered {
@@ -89,7 +94,13 @@ pub enum Ending {
 }
 
 const COLUMNS: &str = "proof, user_id, label, custody, state, sealed_salt, sealed_key, \
-                       sealed_original, created_at, released_at, ended_at, key_id, guessable";
+                       sealed_original, created_at, released_at, ended_at, key_id, guessable, \
+                       expires_at";
+
+/// Whether an escrow hasn't expired, where parameter `now` is the time.
+fn live(now: usize) -> String {
+    format!("(expires_at IS NULL OR expires_at > ?{now})")
+}
 
 impl StoredEscrow {
     fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
@@ -111,6 +122,7 @@ impl StoredEscrow {
             created_at: row.get::<_, Stamp>(8)?.get(),
             released_at: row.get::<_, Option<Stamp>>(9)?.map(Stamp::get),
             ended_at: row.get::<_, Option<Stamp>>(10)?.map(Stamp::get),
+            expires_at: row.get::<_, Option<Stamp>>(13)?.map(Stamp::get),
         })
     }
 }
@@ -121,39 +133,46 @@ impl Database {
         new: NewStoredEscrow,
         limits: Limits,
     ) -> Result<Registered, Error> {
+        let words = new.proof.words().to_bytes();
+        if self.read(move |c| is_expired(c, &words)).await? {
+            self.remove_expired().await?;
+        }
         let key_id = self.keep_key(&new.secrets).await?;
         let registered = self
             .write(move |tx| {
-                if find(tx, "proof", new.proof.as_bytes())?.is_some() {
-                    return Ok(Registered::AlreadySealed);
-                }
-                let words = new.proof.words().to_bytes();
-                if find(tx, "words", &words)?.is_some() {
-                    return Ok(Registered::WordsTaken);
+                // Even if it has expired since, which makes this only just too early.
+                let taken = tx
+                    .query_row(
+                        "SELECT proof FROM escrows WHERE words = ?1",
+                        [words],
+                        |row| row.get(0).map(Proof::from_bytes),
+                    )
+                    .optional()?;
+                if let Some(taken) = taken {
+                    return Ok(if taken == new.proof {
+                        Registered::AlreadySealed
+                    } else {
+                        Registered::WordsTaken
+                    });
                 }
 
-                let (allowed, reached) = match new.user_id {
-                    Some(_) => (limits.seals_per_day, Reached::SealsPerDay),
-                    None => (limits.anonymous_seals_per_day, Reached::AnonymousSealsPerDay),
-                };
-                if seals_today(tx, new.user_id)? >= allowed {
-                    return Ok(Registered::OverLimit(reached));
+                if seals_today(tx, new.user_id)? >= limits.seals_per_day {
+                    return Ok(Registered::OverLimit(Reached::SealsPerDay));
                 }
                 let (original, segments) = new.secrets.original.unzip();
                 let segments = segments.unwrap_or_default();
                 let size = total(&segments);
-                if let Some(user) = new.user_id
-                    && let Some(reached) = storage_reached(tx, user, size, &limits)?
-                {
+                if let Some(reached) = storage_reached(tx, new.user_id, size, &limits)? {
                     return Ok(Registered::OverLimit(reached));
                 }
                 tx.execute(
                     "INSERT INTO escrows (proof, user_id, words, label, custody, state, \
-                 sealed_salt, sealed_key, sealed_original, created_at, key_id, stored_bytes, guessable) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                 sealed_salt, sealed_key, sealed_original, created_at, key_id, stored_bytes, guessable, \
+                 expires_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                     params![
                         new.proof.as_bytes(),
-                        new.user_id.map(UserId::get),
+                        new.user_id.get(),
                         words,
                         new.label,
                         Name(new.custody),
@@ -165,6 +184,7 @@ impl Database {
                         key_id,
                         size as i64,
                         new.guessable,
+                        Stamp::from(new.expires_at),
                     ],
                 )?;
                 insert_segments(tx, &new.proof, segments)?;
@@ -235,13 +255,81 @@ impl Database {
         .await
     }
 
+    /// Deletes every escrow that has expired, along with its contents.
+    ///
+    /// The keys go first, because that is what makes the contents unreadable. A failure or a crash
+    /// before the rest has gone only delays it, until this is called again.
+    pub async fn remove_expired(&self) -> Result<(), Error> {
+        let now = Stamp::now();
+        let expired: Vec<(Proof, Option<KeyId>)> = self
+            .read(move |c| {
+                c.prepare("SELECT proof, key_id FROM escrows WHERE expires_at <= ?1")?
+                    .query_map([now], |row| {
+                        Ok((Proof::from_bytes(row.get(0)?), row.get(1)?))
+                    })?
+                    .collect()
+            })
+            .await?;
+        if expired.is_empty() {
+            return Ok(());
+        }
+        let keys: Vec<KeyId> = expired.iter().filter_map(|(_, key)| *key).collect();
+        if !keys.is_empty() {
+            self.vault.destroy(keys).await?;
+        }
+        self.write(move |tx| {
+            // Somebody else may have done this already, and then sealed the same thing again.
+            let mut delete =
+                tx.prepare("DELETE FROM escrows WHERE proof = ?1 AND expires_at <= ?2")?;
+            for (proof, _) in expired {
+                delete.execute((proof.as_bytes(), now))?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Chooses a different time for an escrow to expire, whatever state it is in.
+    ///
+    /// Returns nothing, having done nothing, unless `user` owns it and it hasn't expired already.
+    pub async fn set_expiry(
+        &self,
+        proof: Proof,
+        user: UserId,
+        expires_at: Timestamp,
+    ) -> Result<Option<StoredEscrow>, Error> {
+        self.write(move |tx| {
+            let updated = tx.execute(
+                &format!(
+                    "UPDATE escrows SET expires_at = ?3 WHERE proof = ?1 AND user_id = ?2 AND {}",
+                    live(4)
+                ),
+                params![
+                    proof.as_bytes(),
+                    user.get(),
+                    Stamp::from(expires_at),
+                    Stamp::now()
+                ],
+            )?;
+            if updated == 0 {
+                return Ok(None);
+            }
+            find(tx, "proof", proof.as_bytes())
+        })
+        .await
+    }
+
     /// How many escrows need a key, and how many of those keys are missing.
     pub async fn missing_keys(&self) -> Result<(usize, usize), Error> {
         let needed: Vec<KeyId> = self
             .read(|c| {
-                c.prepare("SELECT key_id FROM escrows WHERE sealed_salt IS NOT NULL")?
-                    .query_map([], |row| row.get(0))?
-                    .collect()
+                // The key to an expired one may have been destroyed already.
+                c.prepare(&format!(
+                    "SELECT key_id FROM escrows WHERE sealed_salt IS NOT NULL AND {}",
+                    live(1)
+                ))?
+                .query_map([Stamp::now()], |row| row.get(0))?
+                .collect()
             })
             .await?;
         let held = self.vault.ids().await?;
@@ -261,39 +349,51 @@ impl Database {
     /// An account's own escrows, starting after `before`.
     ///
     /// The newest come first, or the ones that changed last if only those that are still sealed, or
-    /// only those that aren't, are `wanted`.
+    /// only those that aren't, are `wanted`. Returns nothing if `before` isn't there any more, because
+    /// then there is no telling where to start.
     pub async fn escrows_of(
         &self,
         user: UserId,
         wanted: Option<Wanted>,
         before: Option<Proof>,
         limit: usize,
-    ) -> Result<Vec<StoredEscrow>, Error> {
+    ) -> Result<Option<Vec<StoredEscrow>>, Error> {
         let (only, at) = match wanted {
             None => ("TRUE", "created_at"),
             Some(Wanted::Sealed) => ("state = 'sealed'", "created_at"),
             Some(Wanted::Finished) => ("state <> 'sealed'", "COALESCE(ended_at, released_at)"),
         };
         self.read(move |c| {
+            let before = before.map(|proof| *proof.as_bytes());
+            if before.is_some()
+                && !c
+                    .prepare("SELECT 1 FROM escrows WHERE proof = ?1 AND user_id = ?2")?
+                    .exists(params![before, user.get()])?
+            {
+                return Ok(None);
+            }
+            let live = live(4);
             let sql = format!(
                 "SELECT {COLUMNS} FROM escrows
-                 WHERE user_id = ?1 AND {only} AND (?2 IS NULL OR ({at}, proof) <
+                 WHERE user_id = ?1 AND {only} AND {live} AND (?2 IS NULL OR ({at}, proof) <
                    (SELECT {at}, proof FROM escrows WHERE proof = ?2 AND user_id = ?1))
                  ORDER BY {at} DESC, proof DESC LIMIT ?3"
             );
             c.prepare(&sql)?
                 .query_map(
-                    params![user.get(), before.map(|p| *p.as_bytes()), limit as i64],
+                    params![user.get(), before, limit as i64, Stamp::now()],
                     StoredEscrow::read,
                 )?
-                .collect()
+                .collect::<Result<_, _>>()
+                .map(Some)
         })
         .await
     }
 
     /// Releases an escrow, adding anything the server didn't have.
     ///
-    /// Returns nothing, having done nothing, unless `user` owns it and it is still sealed.
+    /// Returns nothing, having done nothing, unless `user` owns it, it is still sealed and it hasn't
+    /// expired.
     pub async fn release(
         &self,
         proof: Proof,
@@ -310,19 +410,23 @@ impl Database {
                 if let Some(reached) = storage_reached(tx, user, size, &limits)? {
                     return Ok(Err(reached));
                 }
+                let now = Stamp::now();
                 let updated = tx.execute(
-                    "UPDATE escrows SET state = ?3, released_at = ?4, \
+                    &format!(
+                        "UPDATE escrows SET state = ?3, released_at = ?4, \
                    sealed_salt = COALESCE(sealed_salt, ?5), \
                    sealed_key = COALESCE(sealed_key, ?6), \
                    sealed_original = COALESCE(sealed_original, ?7), \
                    key_id = COALESCE(key_id, ?9), \
                    stored_bytes = stored_bytes + ?10 \
-                 WHERE proof = ?1 AND user_id = ?2 AND state = ?8",
+                 WHERE proof = ?1 AND user_id = ?2 AND state = ?8 AND {}",
+                        live(4)
+                    ),
                     params![
                         proof.as_bytes(),
                         user.get(),
                         Name(State::Released),
-                        Stamp::now(),
+                        now,
                         secrets.salt.map(SealedColumn),
                         original.as_ref().map(|o| SealedColumn(o.key.clone())),
                         original.map(|o| SealedColumn(o.details)),
@@ -349,7 +453,8 @@ impl Database {
     /// Deletes everything secret about an escrow, and records how it ended. Follow it with
     /// [`Database::destroy_ended_keys`], in case any of that lingers in the file.
     ///
-    /// Returns nothing, having done nothing, unless `user` owns it and it is in the right state.
+    /// Returns nothing, having done nothing, unless `user` owns it, it is in the right state and it
+    /// hasn't expired.
     pub async fn end(
         &self,
         proof: Proof,
@@ -362,10 +467,13 @@ impl Database {
         };
         self.write(move |tx| {
             let updated = tx.execute(
-                "UPDATE escrows SET state = ?4, ended_at = ?5, \
-                   sealed_salt = NULL, sealed_key = NULL, sealed_original = NULL, \
-                   stored_bytes = 0 \
-                 WHERE proof = ?1 AND user_id = ?2 AND state = ?3",
+                &format!(
+                    "UPDATE escrows SET state = ?4, ended_at = ?5, \
+                       sealed_salt = NULL, sealed_key = NULL, sealed_original = NULL, \
+                       stored_bytes = 0 \
+                     WHERE proof = ?1 AND user_id = ?2 AND state = ?3 AND {}",
+                    live(5)
+                ),
                 params![
                     proof.as_bytes(),
                     user.get(),
@@ -389,13 +497,30 @@ impl Database {
     pub async fn segment(&self, proof: Proof, seq: u64) -> Result<Option<Vec<u8>>, Error> {
         self.read(move |c| {
             c.query_row(
-                "SELECT data FROM escrow_segments WHERE proof = ?1 AND seq = ?2",
-                (proof.as_bytes(), seq as i64),
+                &format!(
+                    "SELECT data FROM escrow_segments JOIN escrows USING (proof)
+                     WHERE proof = ?1 AND seq = ?2 AND {}",
+                    live(3)
+                ),
+                (proof.as_bytes(), seq as i64, Stamp::now()),
                 |row| row.get(0),
             )
             .optional()
         })
         .await
+    }
+
+    /// Makes an escrow expire at a time that nobody could choose, or never.
+    #[cfg(test)]
+    pub async fn set_test_expiry(&self, proof: Proof, expires_at: Option<Timestamp>) {
+        self.write(move |tx| {
+            tx.execute(
+                "UPDATE escrows SET expires_at = ?2 WHERE proof = ?1",
+                (proof.as_bytes(), expires_at.map(Stamp::from)),
+            )
+        })
+        .await
+        .unwrap();
     }
 
     /// The ids of the server's keys that anything in the database depends on.
@@ -404,31 +529,43 @@ impl Database {
     }
 }
 
-/// Finds an escrow by one of its two unique columns.
+/// Finds an escrow by one of its two unique columns, unless it has expired.
 fn find(
     c: &rusqlite::Connection,
     column: &'static str,
     value: &[u8],
 ) -> rusqlite::Result<Option<StoredEscrow>> {
-    let sql = format!("SELECT {COLUMNS} FROM escrows WHERE {column} = ?1");
-    c.query_row(&sql, [value], StoredEscrow::read).optional()
+    let sql = format!(
+        "SELECT {COLUMNS} FROM escrows WHERE {column} = ?1 AND {}",
+        live(2)
+    );
+    c.query_row(&sql, (value, Stamp::now()), StoredEscrow::read)
+        .optional()
+}
+
+/// Whether these words still belong to an escrow that has expired.
+fn is_expired(c: &rusqlite::Connection, words: &[u8]) -> rusqlite::Result<bool> {
+    c.prepare("SELECT 1 FROM escrows WHERE words = ?1 AND expires_at <= ?2")?
+        .exists((words, Stamp::now()))
 }
 
 fn total(segments: &[Vec<u8>]) -> u64 {
     segments.iter().map(|segment| segment.len() as u64).sum()
 }
 
-/// How many seals an account made in the last day, or everybody without one.
-fn seals_today(c: &rusqlite::Connection, user: Option<UserId>) -> rusqlite::Result<u32> {
+/// How many seals an account made in the last day. None of those have gone yet, because they have to
+/// be kept for about that long.
+fn seals_today(c: &rusqlite::Connection, user: UserId) -> rusqlite::Result<u32> {
     let since = Stamp::from(Timestamp::now() - SignedDuration::from_hours(24));
     c.query_row(
-        "SELECT COUNT(*) FROM escrows WHERE user_id IS ?1 AND created_at > ?2",
-        (user.map(UserId::get), since),
+        "SELECT COUNT(*) FROM escrows WHERE user_id = ?1 AND created_at > ?2",
+        (user.get(), since),
         |row| row.get(0),
     )
 }
 
-/// Which limit would be passed by keeping `adding` more bytes, if any.
+/// Which limit would be passed by keeping `adding` more bytes, if any. An original that has expired
+/// counts until it is deleted, because it still takes up space.
 fn storage_reached(
     c: &rusqlite::Connection,
     user: UserId,

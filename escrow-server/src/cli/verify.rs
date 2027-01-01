@@ -34,6 +34,10 @@ struct SaltSource {
     #[arg(long, value_name = "HEX")]
     salt: Option<String>,
 
+    /// The key phrase, which is 24 words in quotes, if you were given that instead of a key file.
+    #[arg(long, value_name = "WORDS")]
+    key_phrase: Option<String>,
+
     /// It was sealed without a key file, so there is nothing else to give.
     #[arg(long)]
     no_key_file: bool,
@@ -60,10 +64,12 @@ impl Args {
                 println!("No, this is different. Something has changed since it was sealed.");
                 if keyless {
                     println!(
-                        "Ask for the original file, exactly as it was, and whether it has a key file."
+                        "Ask for the original file, exactly as it was, and whether it has a key file or a key phrase."
                     );
                 } else {
-                    println!("Ask for the original file, exactly as it was, and its key file.");
+                    println!(
+                        "Ask for the original file, exactly as it was, and its key file or key phrase."
+                    );
                 }
             }
         }
@@ -107,6 +113,15 @@ impl SaltSource {
                 ));
             }
             return Ok(key.salt);
+        }
+        if let Some(phrase) = self.key_phrase {
+            return Salt::from_phrase(&Zeroizing::new(phrase)).map_err(|error| {
+                wrap_user(
+                    error,
+                    "We couldn't read the key phrase you gave.",
+                    &["Copy all 24 words in order, and put quotes around them."],
+                )
+            });
         }
 
         let salt = Zeroizing::new(self.salt.unwrap_or_default());
