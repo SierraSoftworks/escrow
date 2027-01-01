@@ -43,6 +43,8 @@ To open the seal, send someone both files. They check them against the proof you
 escrow verify v1-3614… prediction.txt --key-file prediction.txt.escrow-key.json
 ```
 
+If they gave you a key phrase instead of a key file, use `--key-phrase` with its 24 words in quotes.
+
 If it isn't sensitive and you don't mind people guessing, you can do without the key file. The original
 is then all anyone needs, but anyone who guesses it can tell that they are right:
 
@@ -63,8 +65,13 @@ openssl dgst -sha256 -mac HMAC -macopt hexkey:<salt> prediction.txt
 
 ## Running the server
 
-The server registers proofs, so that you can show when you made them, and gives each one a link. If
-you want, it also keeps the original for you, encrypted, until you release it.
+The server registers proofs for people who have an account, so that they can show when they made them,
+and gives each one a link. If you want, it also keeps the original for you, encrypted, until you release
+it. Each seal expires on a date that you choose, and then the server deletes everything it has about it.
+The full link still works, but no longer shows when it was sealed.
+
+People without an account can seal things on its pages too. The server stores nothing about those, so
+nothing shows when they were made.
 
 ```sh
 cp config.example.toml config.toml
@@ -88,8 +95,12 @@ After that, `sign_ups` in the `[accounts]` section decides who else can have an 
 - `open` lets in anyone who can reach the server. Look at the storage limits in `[limits]` first.
 - `closed` lets in nobody.
 
-When someone pastes a link to a seal into a chat app, the app can show its title, picture and six
-words. The app fetches those from Escrow itself, so `base_url` has to be an address it can reach.
+`max_keep_days` in `[limits]` is the longest that a seal can be kept, which is a year unless you change
+it. Seals made before there were expiry dates are kept until their author chooses one.
+
+When someone pastes a link to a seal into a chat app, the app can show its picture and six words, and
+its title if the server has a record of it. The app fetches those from Escrow itself, so `base_url` has
+to be an address it can reach.
 
 To let people use single sign-on as well as passkeys, register Escrow with an OpenID Connect provider,
 using `<base_url>/sign-in/return` as the redirect address, and fill in the `[oidc]` section. It can
@@ -111,7 +122,7 @@ proof does *not* show, are described in [docs/proof-format.md](docs/proof-format
 
 | Crate | Holds |
 | --- | --- |
-| `escrow-proof` | Salts, proofs, words, seal artwork and key files. No I/O, and builds for the browser. |
+| `escrow-proof` | Salts, proofs, words, seal artwork, key files and key phrases. No I/O, and builds for the browser. |
 | `escrow-api` | What the server and its clients say to each other. Builds for the browser too. |
 | `escrow-server` | The `escrow` command, which includes the web service. |
 | `escrow-ui` | The web pages. It is built by Trunk, outside the workspace. |

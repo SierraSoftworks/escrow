@@ -22,6 +22,7 @@
 
 mod card;
 mod key_file;
+mod key_phrase;
 mod proof;
 mod reference;
 mod salt;
@@ -32,6 +33,7 @@ mod words;
 
 pub use card::Card;
 pub use key_file::{KeyFile, KeyFileError};
+pub use key_phrase::KeyPhraseError;
 pub use proof::{Proof, ProofError, Prover, prove, verify};
 pub use reference::{Reference, ReferenceError};
 pub use salt::{RandomnessError, Salt, SaltError};

@@ -30,7 +30,7 @@ key file. In return:
   a date is easy to guess.
 - Everybody who seals the same content gets the same proof, words and picture.
 
-The proof itself doesn't show whether it has a salt. A server says so in `guessable`, and never
+The proof itself doesn't show whether it has a salt. A server's record says so in `guessable`, and never
 accepts zeros as the salt of a seal that is supposed to be protected.
 
 ## Six words
@@ -59,10 +59,18 @@ Pictures help people notice a difference, and are never accepted as proof either
 
 | Link | Carries |
 | --- | --- |
-| `/p/<six-words>` | 66 bits, enough to look a seal up |
-| `/p/<six-words>/<64 hex digits>` | The whole proof, and doesn't rely on the server |
+| `/p/<six-words>` | 66 bits, enough to look up a seal that a server has a record of |
+| `/p/<six-words>/<64 hex digits>` | The whole proof, of a seal that a server had a record of when it was shared |
+| `/s/<six-words>/<64 hex digits>` | The whole proof, of a seal that never had a record |
 
 If the words and digits of a full link disagree, it is refused.
+
+A record adds a title and a date, and may hold the original and the salt. It can expire, and then the
+second kind of link still has all that is needed to check an original, but nothing shows when it was
+sealed. The third kind is for seals made without an account, and never shows that.
+
+Never look for a record of the third kind. Without a salt, a stranger may have sealed the same content,
+with the same proof but their own title and date.
 
 ## Key file
 
@@ -81,9 +89,21 @@ The proof inside a key file shows which seal it belongs to and nothing more. Che
 from the proof the recipient already had, since an author could supply a matching key file for
 something else.
 
+## Key phrase
+
+The salt as 24 words, for someone who would rather write it down than keep a file. Take the 32 bytes of
+the salt followed by the first byte of their SHA-256, and read them as 24 indexes of 11 bits, most
+significant first, into the same list as the six words. This is how BIP-39 writes 256 bits, so other
+tools can read it. It is only another way to write a random salt: a phrase that somebody made up won't
+do.
+
+The last 8 bits show up most mistakes in copying it, but not all. Unlike a key file, a phrase doesn't say
+which seal it belongs to. It is just as secret until the seal is opened.
+
 ## What a proof does not show
 
 - That the author has the content now. Until a seal is opened, a proof could be 32 random bytes.
-- When it was made. The proof carries no time.
+- When it was made. The proof carries no time. Only a server's record says that, and only until it
+  expires.
 - Who made it. Anyone can copy a proof and claim it.
 - That it is the only one. Someone could seal ten predictions and open the one that came true.

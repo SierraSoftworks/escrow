@@ -184,18 +184,26 @@ pub fn subheading(text: impl Into<AttrValue>) -> Html {
     html! { <Heading level={HeadingLevel::H2} size={TextSize::Xl}>{ text.into() }</Heading> }
 }
 
-pub fn short_link(words: Words) -> String {
-    format!("{}/p/{words}", origin())
+/// The link to a seal that Escrow keeps a record of. It carries the whole proof, so that it goes on
+/// working when the record has gone.
+pub fn link_to(proof: &Proof) -> String {
+    format!("{}/p/{}/{}", origin(), proof.words(), proof.to_hex())
 }
 
-pub fn full_link(proof: &Proof) -> String {
-    format!("{}/{}", short_link(proof.words()), proof.to_hex())
+/// The link to a seal that has no record. Nobody looks for one, because it would be about somebody
+/// else who sealed the same thing.
+pub fn standalone_link_to(proof: &Proof) -> String {
+    format!("{}/s/{}/{}", origin(), proof.words(), proof.to_hex())
 }
 
-pub fn message(words: Words) -> String {
+/// Where to compare something with the seal that `link` is about.
+pub fn check_page(link: String) -> NavTarget {
+    NavTarget::route(Route::Check).query([("seal", link)])
+}
+
+pub fn message(link: &str) -> String {
     format!(
-        "I've sealed something and will show you later. This link proves I haven't changed it: {}",
-        short_link(words)
+        "I've sealed something and will show you later. This link proves I haven't changed it: {link}"
     )
 }
 
@@ -218,7 +226,7 @@ pub struct TechnicalProps {
     #[prop_or_default]
     pub salt: Option<AttrValue>,
     #[prop_or_default]
-    pub link: bool,
+    pub link: Option<AttrValue>,
     /// The file to use in a command that checks the seal without this site.
     #[prop_or_default]
     pub command_for: Option<AttrValue>,
@@ -238,8 +246,8 @@ pub fn Technical(props: &TechnicalProps) -> Html {
                 <DescriptionList>
                     if let Some(proof) = &props.proof {
                         <DescriptionItem term="Proof" wide=true>{ copy(proof.to_string()) }</DescriptionItem>
-                        if props.link {
-                            <DescriptionItem term="Full link" wide=true>{ copy(full_link(proof)) }</DescriptionItem>
+                        if let Some(link) = &props.link {
+                            <DescriptionItem term="Link" wide=true>{ copy(link.to_string()) }</DescriptionItem>
                         }
                     }
                     if let Some(salt) = &props.salt {
@@ -455,6 +463,6 @@ pub fn field_error(text: &str) -> Html {
 pub fn NotFound() -> Html {
     html! {
         <Lost title="There's nothing here" icon={icons::SEARCH_X}
-            text={html! { { "Check that you copied the whole link, or type the six words." } }} />
+            text={html! { { "Check that you copied the whole link, or type the six words. If it was one of your seals, its time may have run out." } }} />
     }
 }

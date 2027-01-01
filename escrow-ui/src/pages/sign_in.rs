@@ -218,7 +218,7 @@ pub fn SignIn() -> Html {
                         { small("New here? This site isn't accepting new accounts.") }
                     }
                 }
-                { small(if session.info.anonymous_seals { "You don't need an account to seal something, open a link or check something." } else { "You don't need an account to open a link or check something." }) }
+                { small("You don't need an account to seal something, open a link or check something.") }
             </HeroCard>
         </Page>
     }

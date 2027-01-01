@@ -7,8 +7,9 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use escrow_api::SignUps;
+use escrow_api::{MIN_KEEP_DAYS, SignUps};
 use human_errors::{Error, ResultExt, user};
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, de};
 use url::Url;
 
@@ -17,6 +18,9 @@ const ADVICE_CONFIG: &[&str] =
 
 /// Uploads are encrypted in memory before they are stored, so there has to be a ceiling.
 const LARGEST_MAX_CONTENT: u64 = 256 * 1024 * 1024;
+
+/// A hundred years, which is as good as forever and still a date that everything can write.
+const LONGEST_MAX_KEEP_DAYS: u32 = 36_500;
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -79,8 +83,11 @@ pub struct Limits {
     pub total_storage: u64,
     /// How many seals one account may make in 24 hours.
     pub seals_per_day: u32,
-    /// How many seals everyone without an account may make in 24 hours, together. None if 0.
-    pub anonymous_seals_per_day: u32,
+    /// The longest that anyone may have a seal kept, in days from when they choose.
+    pub max_keep_days: u32,
+    /// Does nothing, because a seal without an account isn't stored. It is only here so that
+    /// upgrading doesn't stop a server that has it in its file.
+    pub anonymous_seals_per_day: Option<IgnoredAny>,
 }
 
 impl Default for Server {
@@ -103,7 +110,8 @@ impl Default for Limits {
             account_storage: 1 << 30,
             total_storage: 20 << 30,
             seals_per_day: 200,
-            anonymous_seals_per_day: 1000,
+            max_keep_days: 365,
+            anonymous_seals_per_day: None,
         }
     }
 }
@@ -278,6 +286,14 @@ impl Config {
                 &["Larger files can still be sealed if the author keeps the original."],
             ));
         }
+        if !(MIN_KEEP_DAYS..=LONGEST_MAX_KEEP_DAYS).contains(&self.limits.max_keep_days) {
+            return Err(user(
+                format!(
+                    "[limits] max_keep_days must be between {MIN_KEEP_DAYS} and {LONGEST_MAX_KEEP_DAYS}."
+                ),
+                &["Everything the server keeps has to expire some day. The default is 365."],
+            ));
+        }
         Ok(())
     }
 }
@@ -428,6 +444,8 @@ mod tests {
     #[case::not_env("[server]\nsecret_key = '${{ KEY }}'")]
     #[case::too_big("[limits]\nmax_content = '257MiB'")]
     #[case::nothing("[limits]\nmax_content = 0")]
+    #[case::not_even_a_day("[limits]\nmax_keep_days = 0")]
+    #[case::forever("[limits]\nmax_keep_days = 36501")]
     #[case::incomplete("[oidc]\nname = 'Us'")]
     #[case::exposed(&OIDC.replace("https", "http"))]
     #[case::nameless(&OIDC.replace("'Us'", "' '"))]
@@ -435,6 +453,13 @@ mod tests {
     #[case::overflow("[limits]\nmax_content = '99999999999999999MiB'")]
     fn mistakes_stop_the_server(#[case] text: &str) {
         assert!(parse(text).is_err());
+    }
+
+    #[test]
+    fn a_setting_that_no_longer_does_anything_is_still_accepted() {
+        let mut config = parse("[limits]\nanonymous_seals_per_day = 1000").unwrap();
+        assert!(config.limits.anonymous_seals_per_day.take().is_some());
+        assert_eq!(config, Config::default());
     }
 
     #[test]

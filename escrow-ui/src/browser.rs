@@ -3,6 +3,7 @@
 use escrow_proof::{Card, Proof};
 use jiff::Timestamp;
 use js_sys::{Array, Date, Object, Promise, Reflect, Uint8Array};
+use qrcodegen::{QrCode, QrCodeEcc};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
@@ -42,6 +43,26 @@ pub fn date_time(at: Timestamp) -> String {
 pub fn exact_time(at: Timestamp) -> String {
     let text = format!("{at:.0}");
     text.replace('T', " ").replace('Z', " UTC")
+}
+
+/// "2026-05-04", in the visitor's time zone, which is how a date field writes it.
+pub fn calendar_day(at: Timestamp) -> String {
+    let day = Date::new(&JsValue::from_f64(at.as_millisecond() as f64));
+    format!(
+        "{:04}-{:02}-{:02}",
+        day.get_full_year(),
+        day.get_month() + 1,
+        day.get_date()
+    )
+}
+
+/// The last moment of a day such as "2026-05-04", in the visitor's time zone.
+pub fn end_of_day(day: &str) -> Option<Timestamp> {
+    // Without a zone, this is read as local time.
+    let end = Date::parse(&format!("{day}T23:59:59"));
+    end.is_finite()
+        .then(|| Timestamp::from_millisecond(end as i64).ok())
+        .flatten()
 }
 
 fn format(at: Timestamp, options: &[(&str, &str)]) -> String {
@@ -103,8 +124,9 @@ pub fn save_blob(name: &str, blob: &Blob) -> bool {
     save().is_some()
 }
 
-/// Draws a seal and its words as a PNG, to send or print.
-pub async fn picture(proof: Proof) -> Option<Blob> {
+/// Draws a seal, its words and a code to scan for its link as a PNG, to send or print. The words alone
+/// aren't enough to check something for certain.
+pub async fn picture(proof: Proof, link: &str) -> Option<Blob> {
     let origin = origin();
     let site = origin.split_once("://").map_or("", |(_, site)| site);
     let svg = Card { proof, site }.to_svg();
@@ -128,10 +150,33 @@ pub async fn picture(proof: Proof) -> Option<Blob> {
     context
         .draw_image_with_html_image_element(&image, 0.0, 0.0)
         .ok()?;
+    draw_code(&context, link)?;
     let done = Promise::new(&mut |resolve, _| {
         let _ = canvas.to_blob(&resolve);
     });
     JsFuture::from(done).await.ok()?.dyn_into().ok()
+}
+
+/// Draws a code to scan in the bottom right corner, where a card has nothing else.
+fn draw_code(context: &CanvasRenderingContext2d, link: &str) -> Option<()> {
+    const ROOM: i32 = 200;
+    const MARGIN: i32 = 20;
+    let code = QrCode::encode_text(link, QrCodeEcc::Low).ok()?;
+    // Whole pixels keep it sharp, which is what makes it easy to scan.
+    let scale = (ROOM / code.size()).max(1);
+    let side = code.size() * scale;
+    let (left, top) = (
+        Card::WIDTH as i32 - side - MARGIN,
+        Card::HEIGHT as i32 - side - MARGIN,
+    );
+    context.set_fill_style_str("#2a0719");
+    for (x, y) in (0..code.size()).flat_map(|y| (0..code.size()).map(move |x| (x, y))) {
+        if code.get_module(x, y) {
+            let (x, y) = (left + x * scale, top + y * scale);
+            context.fill_rect(x.into(), y.into(), scale.into(), scale.into());
+        }
+    }
+    Some(())
 }
 
 #[cfg(test)]

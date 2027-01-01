@@ -9,8 +9,9 @@ use crate::api;
 use crate::app::{Route, use_session};
 use crate::browser::date;
 use crate::components::{
-    Load, Page, ProblemAlert, Seal, SealSize, Shared, Width, short_link, subheading, use_load,
+    Load, Page, ProblemAlert, Seal, SealSize, Shared, Width, link_to, small, subheading, use_load,
 };
+use crate::keep::ends_soon;
 use crate::pages::account::use_sign_out_when_expired;
 use crate::pages::sign_in::SignIn;
 use crate::pages::welcome::Welcome;
@@ -63,7 +64,8 @@ fn MySeals() -> Html {
             if lists.waiting.escrows.is_empty() && lists.finished.escrows.is_empty() =>
         {
             html! {
-                <Card class="roomy" title="You haven't sealed anything yet">
+                <Card class="roomy" title="Nothing sealed at the moment">
+                    <Stack>
                     <Steps orientation={Orientation::Vertical} size={Size::Large} label="How it works">
                         <Step title="Seal something" status={StepStatus::Current} description="A prediction, a document, a photo. Only you can see it.">
                             <Button size={Size::Large} variant={ButtonVariant::Primary} icon={icons::STAMP} href={NavTarget::route(Route::New)}>{ "Seal something" }</Button>
@@ -71,6 +73,8 @@ fn MySeals() -> Html {
                         <Step title="Send the link" description="People see that you sealed it, but not what." />
                         <Step title="Open it when the time comes" description="Everyone with the link sees that it never changed." />
                     </Steps>
+                    { small("Seals leave this list when their time runs out, because Escrow deletes them.") }
+                    </Stack>
                 </Card>
             }
         }
@@ -182,9 +186,12 @@ fn waiting(escrow: &Escrow) -> Html {
                     <h3 class="title title--large"><Link class="waiting__link" variant={LinkVariant::Subtle} href={page_of(escrow)}>{ escrow.label.clone() }</Link></h3>
                     <span class="dim">{ words.spaced() }</span>
                     <span class="dim">{ format!("Sealed on {}", date(escrow.created_at)) }</span>
+                    if let Some(soon) = escrow.expires_at.and_then(ends_soon) {
+                        <span><Pill tone={Tone::Warn}>{ soon }</Pill></span>
+                    }
                 </div>
                 <div class="waiting__do">
-                    <CopyButton variant={ButtonVariant::Default} value={short_link(words)}>{ "Copy link" }{ which.clone() }</CopyButton>
+                    <CopyButton variant={ButtonVariant::Default} value={link_to(&escrow.proof)}>{ "Copy link" }{ which.clone() }</CopyButton>
                     <Button icon={icons::LOCK_OPEN} href={page_of(escrow).query([("open", "yes")])}>{ "Open…" }{ which }</Button>
                 </div>
                 <Icon icon={icons::CHEVRON_RIGHT} />
@@ -204,6 +211,7 @@ fn finished(escrow: &Escrow) -> Html {
                 <span class="dim">{ words.spaced() }</span>
             </div>
             <div class="row__do">
+                if let Some(soon) = escrow.expires_at.and_then(ends_soon) { <Pill tone={Tone::Warn}>{ soon }</Pill> }
                 { state_pill(escrow.state) }
                 if let Some(at) = at { <span class="dim row__date">{ date(at) }</span> }
             </div>

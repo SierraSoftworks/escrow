@@ -1,5 +1,5 @@
 use escrow_api::{Escrow, OriginalKind, ProblemCode};
-use escrow_proof::{KeyFile, Proof, Reference, ReferenceError, Salt, WordsError};
+use escrow_proof::{KeyFile, KeyPhraseError, Proof, Reference, ReferenceError, Salt, WordsError};
 use gloo_timers::future::TimeoutFuture;
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
@@ -10,7 +10,7 @@ use crate::api;
 use crate::browser::date;
 use crate::check::{Verdict, judge};
 use crate::components::{
-    FileButton, Load, Page, Seal, SealSize, full_link, muted, six_words, use_load,
+    FileButton, Load, Page, Seal, SealSize, field_error, link_to, muted, six_words, use_load,
 };
 use crate::original::{Draft, OriginalInput, Proving, read_text, use_proof};
 
@@ -23,18 +23,31 @@ pub fn Check() -> Html {
         let query = location.and_then(|location| location.query::<Vec<(String, String)>>().ok());
         let seal = query.and_then(|query| query.into_iter().find(|(key, _)| key == "seal"));
         AttrValue::from(
-            seal.map(|(_, words)| words.replace('-', " "))
-                .unwrap_or_default(),
+            seal.map(|(_, seal)| {
+                // Six words are easier to read, and to put right, with spaces.
+                if seal.contains('/') {
+                    seal
+                } else {
+                    seal.replace('-', " ")
+                }
+            })
+            .unwrap_or_default(),
         )
     });
-    let salt_text = use_state(AttrValue::default);
+    // A key phrase, or the salt itself.
+    let key_text = use_state(AttrValue::default);
+    let adding_key = use_state(|| false);
     let key_problem = use_state(|| None::<String>);
     // The seal that the salt came with a key file for.
     let key_for = use_state(|| None::<Proof>);
     let draft = use_state(Draft::default);
 
     let reference = Reference::parse(&link);
-    let words = reference.as_ref().ok().map(Reference::words);
+    // A record of a standalone seal would be about somebody else's.
+    let standalone = Reference::is_standalone(&link);
+    let words = (reference.as_ref().ok())
+        .filter(|_| !standalone)
+        .map(Reference::words);
     let found = use_load(words, |words| async move {
         let Some(words) = words else { return Ok(None) };
         // They are probably still typing.
@@ -57,24 +70,23 @@ pub fn Check() -> Html {
     // Its own record, and not one of another seal that has the same six words.
     let record = record.filter(|record| Some(record.proof) == sealed);
 
-    let typed_salt = salt_text.trim().parse::<Salt>().ok();
-    let salt = typed_salt.clone().or_else(|| {
-        let record = record?;
-        let public = match &record.opening {
-            Some(opening) => opening.salt.clone(),
-            None if record.guessable => Salt::NONE,
-            None => return None,
-        };
-        salt_text.trim().is_empty().then_some(public)
+    let typed = read_key(&key_text);
+    let public = record.and_then(|record| match &record.opening {
+        Some(opening) => Some(opening.salt.clone()),
+        None => record.guessable.then_some(Salt::NONE),
     });
-    // It may have been sealed without one, somewhere that this site doesn't know about.
-    let assumed = salt.is_none() && salt_text.trim().is_empty();
-    let salt = salt.or_else(|| assumed.then_some(Salt::NONE));
+    // Without a record there is no telling whether there is a key, and most such seals have none.
+    let assumed = typed.is_none() && public.is_none();
+    let salt = match &typed {
+        Some(Ok(salt)) => Some(salt.clone()),
+        Some(Err(_)) => None,
+        None => Some(public.unwrap_or(Salt::NONE)),
+    };
     let made = use_proof(&draft, salt.as_ref());
 
     // A key file is only for one seal, so it goes when they move on to another.
     {
-        let (salt_text, key_for) = (salt_text.clone(), key_for.clone());
+        let (key_text, key_for) = (key_text.clone(), key_for.clone());
         let key_problem = key_problem.clone();
         use_effect_with(sealed, move |sealed| {
             let Some(sealed) = sealed else { return };
@@ -82,20 +94,20 @@ pub fn Check() -> Html {
                 key_problem.set(None);
             }
             if key_for.is_some_and(|key| key != *sealed) {
-                salt_text.set(AttrValue::default());
+                key_text.set(AttrValue::default());
                 key_for.set(None);
             }
         });
     }
 
     let on_key = {
-        let (link, salt_text) = (link.clone(), salt_text.clone());
+        let (link, key_text) = (link.clone(), key_text.clone());
         let (key_problem, key_for) = (key_problem.clone(), key_for.clone());
         Callback::from(move |files: Vec<SelectedFile>| {
             let Some(file) = files.into_iter().next() else {
                 return;
             };
-            let (link, salt_text) = (link.clone(), salt_text.clone());
+            let (link, key_text) = (link.clone(), key_text.clone());
             let (key_problem, key_for) = (key_problem.clone(), key_for.clone());
             spawn_local(async move {
                 let key = read_key_file(&file).await;
@@ -109,15 +121,25 @@ pub fn Check() -> Html {
                     }
                     Ok(key) => {
                         if sealed.is_none() {
-                            link.set(full_link(&key.proof).into());
+                            link.set(link_to(&key.proof).into());
                         }
                         key_for.set(Some(key.proof));
-                        salt_text.set(key.salt.expose_hex().to_string().into());
+                        key_text.set(key.salt.expose_phrase().to_string().into());
                         key_problem.set(None);
                     }
                     Err(problem) => key_problem.set(Some(problem)),
                 }
             });
+        })
+    };
+
+    let on_key_text = {
+        let (key_text, key_for) = (key_text.clone(), key_for.clone());
+        let key_problem = key_problem.clone();
+        Callback::from(move |text: String| {
+            key_text.set(text.into());
+            key_for.set(None);
+            key_problem.set(None);
         })
     };
 
@@ -129,17 +151,43 @@ pub fn Check() -> Html {
     };
     let same = matches!(verdict, Some(Verdict::Same | Verdict::Near(_)));
     let looking = matches!(found.state, Load::Loading) && (sealed.is_none() || assumed);
-    let needs_key = sealed.is_some() && !looking && assumed && !same;
+    // Only the record can say for certain that there is a key.
+    let needs_key = record.is_some() && !looking && assumed && !same;
+    // Escrow had its key as well, as far as the link says, unless it was sealed without one.
+    let key_gone = sealed.is_some()
+        && record.is_none()
+        && !standalone
+        && !looking
+        && assumed
+        && matches!(verdict, Some(Verdict::Different));
     // Without the salt that it was sealed with, the picture would be of something else.
     let given = match verdict {
         _ if looking => None,
         // It is the same once the spacing is put right.
         Some(Verdict::Near(_)) => sealed,
-        _ if assumed && !same => None,
+        _ if needs_key || key_gone => None,
         _ => made.proof(),
     };
+    let add_key = {
+        let adding_key = adding_key.clone();
+        Callback::from(move |_: MouseEvent| adding_key.set(true))
+    };
     let key_button = |text: &'static str, variant: ButtonVariant| {
-        html! { <FileButton icon={icons::KEY_ROUND} {variant} on_files={on_key.clone()}>{ text }</FileButton> }
+        html! { <Button icon={icons::KEY_ROUND} {variant} on_click={add_key.clone()}>{ text }</Button> }
+    };
+    let show_key = *adding_key || !key_text.is_empty();
+    // The button goes once the place for a key is there.
+    let ask_for_key = || {
+        if show_key {
+            Html::default()
+        } else {
+            key_button("Add the key", ButtonVariant::Default)
+        }
+    };
+    let wrong_key = match &typed {
+        // They are probably still typing.
+        Some(Err(KeyPhraseError::WrongCount(_))) | Some(Ok(_)) | None => String::new(),
+        Some(Err(err)) => err.to_string(),
     };
 
     let answer = match (&reference, &found.state, sealed) {
@@ -151,10 +199,7 @@ pub fn Check() -> Html {
             "Keep going",
             format!(
                 "A seal has six words, and there {} so far.",
-                match count {
-                    1 => "is 1".into(),
-                    _ => format!("are {count}"),
-                }
+                counted(*count)
             ),
         ),
         (Err(err), ..) => Answer::warning("We can't read that", err.to_string()),
@@ -163,25 +208,57 @@ pub fn Check() -> Html {
             ..Answer::warning("We couldn't look for that seal", problem.message.clone())
         },
         _ if looking => Answer::waiting("Looking for the seal", "This only takes a moment."),
+        // Six words are too few to rule out a forgery, so this is less than a yes.
+        (Ok(reference), _, None)
+            if made
+                .proof()
+                .is_some_and(|made| made.words() == reference.words()) =>
+        {
+            Answer {
+                class: "is-info",
+                icon: icons::CHECK,
+                ..Answer::waiting(
+                    "The six words match",
+                    "What you were given makes the same picture and words. To be certain, paste the whole link if you have it.",
+                )
+            }
+        }
         (Ok(_), _, None) => Answer::warning(
             "We can't find that seal",
-            "Check the six words, or paste the whole link.",
+            "Check the six words. Not every seal has a record here, so paste the whole link if you have it.",
         ),
         (Ok(_), _, Some(_)) => match (&verdict, &made) {
-            _ if salt.is_none() => Answer::warning(
-                "We can't read that salt",
-                "It should be 64 letters and numbers. It's easier to use the key file.",
-            ),
+            _ if let Some(Err(err)) = &typed => match err {
+                KeyPhraseError::WrongCount(count) if *count > Salt::PHRASE_WORDS => {
+                    Answer::warning(
+                        "That's too many words for a key",
+                        format!(
+                            "A key phrase has {} words, and there {}.",
+                            Salt::PHRASE_WORDS,
+                            counted(*count)
+                        ),
+                    )
+                }
+                KeyPhraseError::WrongCount(count) => Answer::waiting(
+                    "Keep going with the key",
+                    format!(
+                        "A key phrase has {} words, and there {} so far.",
+                        Salt::PHRASE_WORDS,
+                        counted(*count)
+                    ),
+                ),
+                _ => Answer::warning("We can't read that key", err.to_string()),
+            },
             _ if needs_key => Answer {
                 class: "is-info",
                 icon: icons::KEY_ROUND,
-                action: key_button("Add key file", ButtonVariant::Default),
+                action: ask_for_key(),
                 ..Answer::waiting(
-                    "You also need the key file",
+                    "You also need the key",
                     if record.is_some_and(|record| record.anonymous) {
-                        "The original isn't enough for this seal. Ask whoever sent it for the key file."
+                        "The original isn't enough for this seal. Ask whoever sent it for the key."
                     } else {
-                        "This seal isn't open yet, so the original isn't enough. Ask whoever sent it for the key file, or wait until they open the seal."
+                        "This seal isn't open yet, so the original isn't enough. Ask whoever sent it for the key, or wait until they open the seal."
                     },
                 )
             },
@@ -205,7 +282,7 @@ pub fn Check() -> Html {
                             "This is exactly what was sealed on {}.",
                             date(record.created_at)
                         ),
-                        None => "This is exactly what was sealed. This site has no record of it, so we can't say when.".into(),
+                        None => "This is exactly what was sealed. Escrow has no record of it, so we can't say when that was.".into(),
                     },
                 )
             },
@@ -225,13 +302,38 @@ pub fn Check() -> Html {
                     )
                 }
             }
+            // Most seals that Escrow looked after have a key, and it may have deleted the only one.
+            // So this can't be called false.
+            _ if key_gone => Answer {
+                action: ask_for_key(),
+                ..Answer::warning(
+                    "We can't tell without the key",
+                    "It doesn't match by itself, but it may have been sealed with a key. Escrow doesn't have that any more, so ask whoever sealed it. If there was no key, this isn't what was sealed.",
+                )
+            },
+            // It could have been sealed with a key that they haven't mentioned.
+            (Some(Verdict::Different), _) if assumed => Answer {
+                class: "is-different",
+                icon: icons::CIRCLE_X,
+                action: ask_for_key(),
+                ..Answer::waiting(
+                    "It doesn't match",
+                    "Either this isn't what was sealed, or there's a key that goes with it. Ask whoever sent it, and add the key if there is one.",
+                )
+            },
             (Some(Verdict::Different), _) => Answer {
                 class: "is-different",
                 icon: icons::CIRCLE_X,
                 ..Answer::waiting(
                     "No, this is different",
                     format!(
-                        "Something has changed since it was sealed. Ask for the original again, and copy it whole.{}",
+                        "Something has changed since it was sealed. Ask for the original again, and copy it whole.{}{}",
+                        // A key file says which seal it is for, but a phrase can't.
+                        if typed.is_some() && key_for.is_none() {
+                            " Make sure that the key is for this seal, too."
+                        } else {
+                            ""
+                        },
                         if draft.kind == OriginalKind::File {
                             " Photos sent in a chat are often changed on the way, so ask for the file itself."
                         } else {
@@ -242,7 +344,7 @@ pub fn Check() -> Html {
             },
         },
     };
-    let different = !looking && !needs_key && verdict == Some(Verdict::Different);
+    let different = !looking && !needs_key && !key_gone && verdict == Some(Verdict::Different);
     let sign = if same {
         Some("is-same")
     } else {
@@ -264,20 +366,21 @@ pub fn Check() -> Html {
                 </Stack></Card>
                 <span class={classes!("versus__sign", sign)} aria-hidden="true"><Icon icon={if different { icons::EQUAL_NOT } else { icons::EQUAL }} /></span>
                 <Card title="What you were given" level={2} class="roomy"><Stack gap={Space::Lg}>
-                    { picture(given, if needs_key && !draft.is_empty() { "We can't draw its picture without the key file." } else { "Add it below to see its picture." }) }
+                    { picture(given, if (needs_key || key_gone) && !draft.is_empty() { "We can't draw its picture without the key." } else { "Add it below to see its picture." }) }
                     <OriginalInput text_label="What they gave you" file_label="What they gave you" draft={(*draft).clone()} on_change={let draft = draft.clone(); move |next| draft.set(next)}
-                        aside={key_button(if key_for.is_some() { "Key file added" } else { "I was given a key file" }, ButtonVariant::Subtle)} />
+                        aside={if show_key { html! { <span /> } } else { key_button("I was given a key", ButtonVariant::Subtle) }} />
+                    if show_key {
+                        <Field label="The key they gave you" error={field_error(&wrong_key)} hint="Type or paste its 24 words, or add the key file.">
+                            <TextArea rows={3} value={(*key_text).clone()} on_input={on_key_text} attrs={attrs! { "autocomplete" => "off", "spellcheck" => "false" }} />
+                        </Field>
+                        <Cluster><FileButton icon={icons::KEY_ROUND} on_files={on_key}>{ if key_for.is_some() { "Key file added" } else { "Add key file" } }</FileButton></Cluster>
+                    }
                     if let Some(problem) = &*key_problem {
                         <Alert tone={Tone::Danger}>{ problem.clone() }</Alert>
                     }
                 </Stack></Card>
             </div>
             <div aria-live="polite">{ answer.show() }</div>
-            <Panel title="Technical details" collapsible=true collapsed=true fill={PanelFill::Plain}>
-                <Field label="Salt" hint="It comes from the key file, or from the seal once it's open.">
-                    <TextInput mono=true autocomplete="off" value={(*salt_text).clone()} on_input={let salt_text = salt_text.clone(); move |text: String| salt_text.set(text.into())} />
-                </Field>
-            </Panel>
         </Page>
     }
 }
@@ -324,9 +427,23 @@ impl Answer {
         html! {
             <div class={classes!("answer", self.class)}>
                 <Icon icon={self.icon} />
-                <div><b>{ self.title }</b>{ self.text }{ self.action }</div>
+                <div><b>{ self.title }</b>{ self.text }<div>{ self.action }</div></div>
             </div>
         }
+    }
+}
+
+/// Reads a key that somebody typed: its 24 words, or the salt in hex.
+fn read_key(text: &str) -> Option<Result<Salt, KeyPhraseError>> {
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.parse().or_else(|_| Salt::from_phrase(text)))
+}
+
+/// The end of "there are 3".
+fn counted(count: usize) -> String {
+    match count {
+        1 => "is 1".into(),
+        _ => format!("are {count}"),
     }
 }
 

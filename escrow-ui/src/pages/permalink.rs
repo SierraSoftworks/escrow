@@ -1,14 +1,14 @@
 use escrow_api::{Custody, Escrow, OriginalKind, Problem, ProblemCode, State};
-use escrow_proof::{Reference, Words};
+use escrow_proof::{Proof, Reference, Words};
 use jiff::Timestamp;
 use yew::prelude::*;
 use yewi::prelude::*;
 
 use crate::api::{self, problem};
-use crate::app::Route;
-use crate::browser::{date_time, exact_time};
+use crate::browser::{date, date_time, exact_time};
 use crate::components::{
-    Load, Lost, Page, Seal, SealSize, Technical, Width, six_words, small, use_load,
+    Load, Lost, Page, Seal, SealSize, Technical, Width, check_page, link_to, save_key_file,
+    six_words, small, standalone_link_to, use_load,
 };
 use crate::contents::{Contents, ContentsView, use_contents};
 
@@ -52,15 +52,23 @@ pub fn Permalink(props: &PermalinkProps) -> Html {
     let contents = use_contents(escrow.as_ref().map(|escrow| escrow.proof), opening);
 
     let Some(escrow) = &escrow else {
+        let whole = props
+            .proof
+            .as_ref()
+            .and_then(|proof| proof.parse::<Proof>().ok());
         return match &found.state {
+            // The link says everything that matters, and only what Escrow kept has gone.
+            Load::Failed(problem)
+                if problem.code == ProblemCode::NotFound
+                    && let Some(proof) = whole =>
+            {
+                html! { <Unrecorded {proof} forgotten=true /> }
+            }
             Load::Failed(problem) if problem.code == ProblemCode::NotFound => html! {
                 <Lost {tried} title="We can't find that seal" icon={icons::SEARCH_X}
-                    text={html! { { "Check that you copied the whole link, or type the six words." } }} />
+                    text={html! { { "Check the six words. Escrow doesn't have a record of every seal, and deletes old ones, but the whole link always works. Ask for that if you can." } }} />
             },
-            Load::Failed(problem) if problem.code == ProblemCode::BadRequest => html! {
-                <Lost title="This link is damaged" icon={icons::UNLINK} tone={Tone::Warn}
-                    text={html! { { "Part of it has been changed or cut off. Ask for it again, or type the six words." } }} />
-            },
+            Load::Failed(problem) if problem.code == ProblemCode::BadRequest => damaged(),
             Load::Failed(problem) => html! {
                 <Page title="Problem">
                     <ErrorState title="We can't show this seal" on_retry={found.reload.clone()}>{ problem.message.clone() }</ErrorState>
@@ -73,8 +81,7 @@ pub fn Permalink(props: &PermalinkProps) -> Html {
     let proof = escrow.proof;
     let held = escrow.custody == Custody::Held;
     let check = |label: &'static str| {
-        let target = NavTarget::route(Route::Check).query([("seal", proof.words().to_string())]);
-        html! { <Cluster><Button icon={icons::SEARCH_CHECK} href={target}>{ label }</Button></Cluster> }
+        html! { <Cluster><Button icon={icons::SEARCH_CHECK} href={check_page(link_to(&proof))}>{ label }</Button></Cluster> }
     };
     let at = |at: Option<Timestamp>| at.map(date_time).unwrap_or_default();
 
@@ -130,6 +137,22 @@ pub fn Permalink(props: &PermalinkProps) -> Html {
         _ => "original",
     });
 
+    // Once Escrow has forgotten it, this is the only way to check it.
+    let save_key = match opening {
+        Some(opening) if !escrow.guessable && escrow.expires_at.is_some() => {
+            let salt = opening.salt.clone();
+            let name = opening
+                .original
+                .as_ref()
+                .and_then(|original| original.name.clone());
+            let save = move |_: MouseEvent| {
+                save_key_file(proof, &salt, name.clone());
+            };
+            html! { <Button size={Size::Small} icon={icons::DOWNLOAD} on_click={save}>{ "Save key file" }</Button> }
+        }
+        _ => Html::default(),
+    };
+
     html! {
         <Page title={escrow.label.clone()} width={Width::Form}>
             <PageHeader title={escrow.label.clone()} />
@@ -152,8 +175,13 @@ pub fn Permalink(props: &PermalinkProps) -> Html {
                 }
                 { ending }
             </Timeline></Card>
-            { small("Someone can seal several answers and show you only the right one. Ask if there are others.") }
-            <Technical {proof} link=true salt={opening.map(|opening| AttrValue::from(opening.salt.expose_hex().to_string()))} command_for={command_for.map(AttrValue::from)}>
+            if let Some(at) = escrow.expires_at {
+                <Alert tone={Tone::Neutral} icon={icons::HOURGLASS} actions={save_key}>
+                    { format!("Escrow keeps this until {}. {}", date(at), afterwards(escrow)) }
+                </Alert>
+            }
+            { small(OTHERS) }
+            <Technical {proof} link={AttrValue::from(link_to(&proof))} salt={opening.map(|opening| AttrValue::from(opening.salt.expose_hex().to_string()))} command_for={command_for.map(AttrValue::from)}>
                 <DescriptionItem term="Sealed at">{ exact_time(escrow.created_at) }</DescriptionItem>
                 if let Some(at) = escrow.released_at {
                     <DescriptionItem term="Opened at">{ exact_time(at) }</DescriptionItem>
@@ -162,6 +190,105 @@ pub fn Permalink(props: &PermalinkProps) -> Html {
                     <DescriptionItem term={if escrow.state == State::Withdrawn { "Withdrawn at" } else { "Deleted at" }}>{ exact_time(at) }</DescriptionItem>
                 }
             </Technical>
+        </Page>
+    }
+}
+
+/// What is left of a seal once Escrow has forgotten it.
+fn afterwards(escrow: &Escrow) -> &'static str {
+    match escrow.state {
+        State::Withdrawn => "Then it forgets that it was here.",
+        State::Sealed if escrow.guessable => {
+            "Keep the whole link, because you can still check the original against it after that."
+        }
+        State::Sealed => {
+            "Keep the whole link. You can still check the original against it after that, but only with a key from whoever sealed it."
+        }
+        State::Released if escrow.guessable => {
+            "The link goes on working, so save the original if you might want to check it again."
+        }
+        State::Released => {
+            "The link goes on working, so save the original and its key file if you might want to check them again."
+        }
+        State::Erased if escrow.guessable => {
+            "The link goes on working for anyone who saved the original."
+        }
+        State::Erased => {
+            "The link goes on working for anyone who saved the original and its key file."
+        }
+    }
+}
+
+const OTHERS: &str =
+    "Someone can seal several answers and show you only the right one. Ask if there are others.";
+
+fn damaged() -> Html {
+    html! {
+        <Lost title="This link is damaged" icon={icons::UNLINK} tone={Tone::Warn}
+            text={html! { { "Part of it has been changed or cut off. Ask for it again, or type the six words." } }} />
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct StandaloneProps {
+    pub link: String,
+}
+
+/// The page of a seal that was made without an account. It doesn't look for a record: if there is one,
+/// it belongs to somebody else who sealed the same thing.
+#[component]
+pub fn Standalone(props: &StandaloneProps) -> Html {
+    match Reference::parse(&props.link) {
+        Ok(Reference::Proof(proof)) => html! { <Unrecorded {proof} /> },
+        _ => damaged(),
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct UnrecordedProps {
+    proof: Proof,
+    /// Escrow was told about it once, as far as the link says.
+    #[prop_or_default]
+    forgotten: bool,
+}
+
+/// Everything there is to say about a seal from its link alone.
+#[component]
+fn Unrecorded(props: &UnrecordedProps) -> Html {
+    let proof = props.proof;
+    let link = if props.forgotten {
+        link_to(&proof)
+    } else {
+        standalone_link_to(&proof)
+    };
+    let title = "Something was sealed";
+    html! {
+        <Page {title} width={Width::Form}>
+            <PageHeader {title} subtitle="This link fixes what it is. If it's changed, even by one letter, you'll be able to tell." />
+            <Card class="roomy"><Timeline label="The story of this seal" run_off={TimelineRunOff::None}>
+                <TimelineItem title="Sealed" tone={Tone::Info} icon={icons::STAMP} meta={if props.forgotten {
+                    "Escrow has no record of it. If it had one, its time ran out and it was deleted."
+                } else {
+                    "Whoever sealed it looks after it themselves. Escrow has no record of it."
+                }}>
+                    <div class="story">
+                        <div class="named"><Seal {proof} size={SealSize::Large} />{ six_words(proof) }</div>
+                        { small("It was sealed before you got this link, so keep the message it came in. Escrow can't tell you when.") }
+                    </div>
+                </TimelineItem>
+                <TimelineItem title="Waiting for the original" marker={TimelineMarker::Ring} meta="Whoever sealed it has to send it to you. It won't appear on this page.">
+                    <div class="story">
+                        { small(if props.forgotten {
+                            "When you have it, check it here. Ask if there's a key as well, because Escrow doesn't have that any more."
+                        } else {
+                            "When you have it, check it here. If they also give you a key, you'll need that too."
+                        }) }
+                        <Cluster><Button icon={icons::SEARCH_CHECK} href={check_page(link.clone())}>{ "I've been sent the original" }</Button></Cluster>
+                    </div>
+                </TimelineItem>
+            </Timeline></Card>
+            { small(OTHERS) }
+            <Technical {proof} link={AttrValue::from(link)} />
         </Page>
     }
 }

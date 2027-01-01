@@ -3,13 +3,14 @@
 use std::cell::RefCell;
 
 use escrow_api::{
-    CSRF_HEADER, DETAILS_PART, Escrow, EscrowPage, Identity, Invite, Me, NewEscrow, NewInvite,
-    ORIGINAL_PART, Opening, Passkey, PasskeyChallenge, PasskeyResponse, Problem, ProblemCode,
-    Release, ServerInfo, SingleSignOnRedirect, SingleSignOnResponse, StartRegistration,
-    StartSingleSignOn,
+    CSRF_HEADER, DETAILS_PART, Escrow, EscrowPage, Expiry, Identity, Invite, Me, NewEscrow,
+    NewInvite, ORIGINAL_PART, Opening, Passkey, PasskeyChallenge, PasskeyResponse, Problem,
+    ProblemCode, Release, ServerInfo, SingleSignOnRedirect, SingleSignOnResponse,
+    StartRegistration, StartSingleSignOn,
 };
 use escrow_proof::{Proof, Words};
 use gloo_net::http::{Method, RequestBuilder, Response};
+use jiff::Timestamp;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use wasm_bindgen::JsValue;
@@ -170,6 +171,10 @@ pub async fn withdraw(proof: Proof) -> Result<Escrow> {
 
 pub async fn erase(proof: Proof) -> Result<Escrow> {
     post(&format!("/escrows/{proof}/erase"), &()).await
+}
+
+pub async fn set_expiry(proof: Proof, expires_at: Timestamp) -> Result<Escrow> {
+    post(&format!("/escrows/{proof}/expiry"), &Expiry { expires_at }).await
 }
 
 async fn submit(path: &str, details: &impl Serialize, original: Option<&Blob>) -> Result<Escrow> {

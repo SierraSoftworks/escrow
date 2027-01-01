@@ -9,7 +9,7 @@ test("anyone can join an open site, once it is set up", async ({ browser, page, 
   await page.goto("/");
   await page.getByLabel("Setup code").fill(await setupToken(process.env.ESCROW_E2E_OPEN_DIR));
   await page.getByRole("button", { name: "Create my account" }).click();
-  await expect(page.getByText("You haven't sealed anything yet")).toBeVisible();
+  await expect(page.getByText("Nothing sealed at the moment")).toBeVisible();
 
   const stranger = await visitor(browser);
   const problems = watch(stranger);
@@ -18,12 +18,12 @@ test("anyone can join an open site, once it is set up", async ({ browser, page, 
   await stranger.getByRole("link", { name: "Sign in" }).click();
   await stranger.getByRole("radio", { name: "Create an account" }).check({ force: true });
   await stranger.getByRole("button", { name: "Create my account" }).click();
-  await expect(stranger.getByText("You haven't sealed anything yet")).toBeVisible();
+  await expect(stranger.getByText("Nothing sealed at the moment")).toBeVisible();
   await seal(stranger, { title: "Mine", text: "hello" });
 
   // Accounts can't see each other's seals.
   await page.reload();
-  await expect(page.getByText("You haven't sealed anything yet")).toBeVisible();
+  await expect(page.getByText("Nothing sealed at the moment")).toBeVisible();
   expect(problems).toEqual([]);
 });
 
@@ -31,32 +31,44 @@ test("the welcome page shows how it works, and can be stopped", async ({ browser
   const page = await visitor(browser);
   const problems = watch(page);
   await page.goto(`${baseURL}/`);
-  const demo = page.getByRole("region", { name: "How it works" });
-  const caption = demo.getByRole("listitem");
-  await expect(caption.nth(0)).toHaveCSS("opacity", "1");
-  await expect(caption.nth(1)).toHaveCSS("opacity", "0");
-  await demo.getByRole("button", { name: "Open", exact: true }).click();
-  await expect(caption.nth(2)).toHaveCSS("opacity", "1");
-  await expect(caption.nth(0)).toHaveCSS("opacity", "0");
 
-  await demo.getByRole("button", { name: "Pause" }).click();
-  await demo.getByRole("button", { name: "Share", exact: true }).click();
-  const moving = () =>
-    demo.evaluate(
-      (all) => all.getAnimations({ subtree: true }).filter((one) => one.playState === "running").length,
-    );
-  await expect.poll(moving).toBe(0);
-  await expect(caption.nth(1)).toHaveCSS("opacity", "1");
-  await demo.getByRole("button", { name: "Play" }).click();
-  await expect.poll(moving).toBeGreaterThan(0);
+  for (const [name, third] of [
+    ["How it works", "Wait"],
+    ["Why guessing matters", "Grow"],
+  ]) {
+    await page.emulateMedia({ reducedMotion: null });
+    const loop = page.getByRole("region", { name });
+    const caption = loop.getByRole("listitem");
+    const moving = () =>
+      loop.evaluate(
+        (all) => all.getAnimations({ subtree: true }).filter((one) => one.playState === "running").length,
+      );
+    await loop.scrollIntoViewIfNeeded();
+    await loop.getByRole("button", { name: "Check", exact: true }).click();
+    await expect(caption.nth(3)).toHaveCSS("opacity", "1");
+    await expect(caption.nth(0)).toHaveCSS("opacity", "0");
 
-  // It never moves for people who don't want that, but they can still look at each stage.
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.reload();
-  await expect.poll(moving).toBe(0);
-  await expect(demo.getByRole("button", { name: "Pause" })).toHaveCount(0);
-  await expect(caption.nth(1)).toHaveCSS("opacity", "1");
-  await demo.getByRole("button", { name: "Open", exact: true }).click();
-  await expect(caption.nth(2)).toHaveCSS("opacity", "1");
+    await loop.getByRole("button", { name: "Pause" }).click();
+    await loop.getByRole("button", { name: third, exact: true }).click();
+    await expect.poll(moving).toBe(0);
+    await expect(caption.nth(2)).toHaveCSS("opacity", "1");
+    await loop.getByRole("button", { name: "Play" }).click();
+    await expect.poll(moving).toBeGreaterThan(0);
+
+    // It never moves for people who don't want that, but they can still look at each stage.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.reload();
+    await expect.poll(moving).toBe(0);
+    await expect(loop.getByRole("button", { name: "Pause" })).toHaveCount(0);
+    await expect(caption.nth(0)).toHaveCSS("opacity", "1");
+    for (const [i, button] of (await loop.getByRole("button").all()).entries()) {
+      await button.click();
+      await expect(caption.nth(i)).toHaveCSS("opacity", "1");
+    }
+  }
+
+  // Everything fits on a phone.
+  await page.setViewportSize({ width: 360, height: 740 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   expect(problems).toEqual([]);
 });

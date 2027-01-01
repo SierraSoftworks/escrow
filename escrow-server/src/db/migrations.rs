@@ -159,6 +159,45 @@ mod tests {
         assert_eq!(kept, 1);
     }
 
+    /// Nobody was asked about forgetting these, so they mustn't be given a date or lose anything.
+    #[tokio::test]
+    async fn existing_seals_are_kept_without_a_date() {
+        let connection = Connection::open_in_memory().await.unwrap();
+        let (kept, plan): (i64, String) = connection
+            .call(|c| {
+                c.pragma_update(None, "foreign_keys", "ON")?;
+                let all = all();
+                for (_, _, sql) in &all[..4] {
+                    c.execute_batch(sql)?;
+                }
+                c.execute_batch(
+                    "INSERT INTO users (id, handle, admin, created_at) VALUES (1, zeroblob(16), 1, 'now');
+                     INSERT INTO escrows (proof, user_id, words, label, custody, state, created_at,
+                       sealed_salt, sealed_key, sealed_original, key_id)
+                       VALUES (zeroblob(32), 1, zeroblob(9), 'x', 'held', 'sealed', 'now',
+                         '{}', '{}', '{}', zeroblob(16));
+                     INSERT INTO escrow_segments VALUES (zeroblob(32), 0, zeroblob(70));",
+                )?;
+                c.execute_batch(all[4].2)?;
+                let kept = c.query_row(
+                    "SELECT COUNT(*) FROM escrows JOIN escrow_segments USING (proof)
+                     WHERE expires_at IS NULL AND label = 'x' AND length(data) = 70",
+                    [],
+                    |row| row.get(0),
+                )?;
+                let plan = c.query_row(
+                    "EXPLAIN QUERY PLAN SELECT proof, key_id FROM escrows WHERE expires_at <= ?1",
+                    ["now"],
+                    |row| row.get("detail"),
+                )?;
+                Ok::<_, rusqlite::Error>((kept, plan))
+            })
+            .await
+            .unwrap();
+        assert_eq!(kept, 1);
+        assert!(plan.contains("escrows_by_expiry"), "{plan}");
+    }
+
     #[tokio::test]
     async fn every_table_is_strict() {
         let connection = Connection::open_in_memory().await.unwrap();

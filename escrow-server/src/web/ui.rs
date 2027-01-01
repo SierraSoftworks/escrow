@@ -107,7 +107,7 @@ fn asset(path: &str, contents: &'static [u8]) -> HttpResponse {
 pub async fn robots() -> HttpResponse {
     HttpResponse::Ok()
         .content_type(ContentType::plaintext())
-        .body("User-agent: *\nAllow: /p/\nAllow: /preview/\nDisallow: /\n")
+        .body("User-agent: *\nAllow: /p/\nAllow: /s/\nAllow: /preview/\nDisallow: /\n")
 }
 
 #[cfg(test)]

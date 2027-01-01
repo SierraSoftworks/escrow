@@ -1,0 +1,1828 @@
+// The two loops that show how Escrow works: the player that they share, then what moves in each.
+@use "sass:list";
+@use "sass:math";
+
+// ---- Timing -------------------------------------------------------------------------------------
+
+// Everything in a loop repeats over the same time, so that it stays in step. Times are in seconds
+// from its start. This is how long the loop that is being described takes.
+$end: 1;
+
+$in-and-out: cubic-bezier(0.65, 0, 0.35, 1);
+$settle: cubic-bezier(0.2, 0.8, 0.25, 1);
+$leaving: cubic-bezier(0.6, 0, 0.9, 0.4);
+$pop: cubic-bezier(0.3, 1.7, 0.5, 1);
+
+/// How far through the loop a time is.
+@function at($seconds) {
+  @return math.percentage(math.div($seconds, $end));
+}
+
+/// Gives something its own keyframes. `--start` is where the clock was set.
+@mixin timed($name) {
+  animation: $name #{$end}s linear var(--start) infinite both;
+
+  @keyframes #{$name} {
+    @content;
+  }
+}
+
+/// Fades in, stays, and fades out again.
+@mixin faded($in, $out, $over: 0.4) {
+  0%,
+  #{at($in)} {
+    opacity: 0;
+  }
+
+  #{at($in + $over)},
+  #{at($out)} {
+    opacity: 1;
+  }
+
+  #{at($out + $over)},
+  100% {
+    opacity: 0;
+  }
+}
+
+/// Appears between each pair of times, without fading.
+@mixin shown($spans...) {
+  0% {
+    opacity: 0;
+    animation-timing-function: step-end;
+  }
+
+  @each $span in $spans {
+    #{at(list.nth($span, 1))} {
+      opacity: 1;
+      animation-timing-function: step-end;
+    }
+
+    #{at(list.nth($span, 2))} {
+      opacity: 0;
+      animation-timing-function: step-end;
+    }
+  }
+}
+
+/// Springs up, stays, and shrinks away again.
+@mixin popped($in, $out) {
+  0%,
+  #{at($in)} {
+    transform: scale(0);
+    animation-timing-function: $pop;
+  }
+
+  #{at($in + 0.4)},
+  #{at($out)} {
+    transform: none;
+    animation-timing-function: $leaving;
+  }
+
+  #{at($out + 0.25)},
+  100% {
+    transform: scale(0);
+  }
+}
+
+/// Moves into place, stays, and fades away.
+@mixin arrived($in, $out, $from) {
+  0%,
+  #{at($in)} {
+    opacity: 0;
+    transform: $from;
+    animation-timing-function: $settle;
+  }
+
+  #{at($in + 0.6)},
+  #{at($out)} {
+    opacity: 1;
+    transform: none;
+  }
+
+  #{at($out + 0.4)},
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+/// Goes from one place to where it is drawn, and stays.
+@mixin travelled($leaves, $arrives, $from, $until) {
+  0% {
+    opacity: 0;
+    transform: $from;
+    animation-timing-function: step-end;
+  }
+
+  #{at($leaves)} {
+    opacity: 1;
+    transform: $from;
+    animation-timing-function: $in-and-out;
+  }
+
+  #{at($arrives)},
+  #{at($until)} {
+    opacity: 1;
+    transform: none;
+  }
+
+  #{at($until + 0.4)},
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+/// A picture being made, which takes two seconds. `$from` is where what goes in comes from, by way of
+/// `$via` if something is in between.
+@mixin made($name, $time, $from, $until, $via: null) {
+  .make__ghost {
+    @include timed(#{$name}-ghost) {
+      0% {
+        opacity: 0;
+        transform: $from;
+        animation-timing-function: step-end;
+      }
+
+      #{at($time)} {
+        opacity: 1;
+        transform: $from;
+        animation-timing-function: $in-and-out;
+      }
+
+      @if $via {
+        #{at($time + 0.3)} {
+          opacity: 1;
+          transform: $via;
+          animation-timing-function: $in-and-out;
+        }
+      }
+
+      #{at($time + 0.7)} {
+        opacity: 1;
+        transform: scale(0.7);
+      }
+
+      #{at($time + 0.85)},
+      100% {
+        opacity: 0;
+        transform: scale(0.6);
+      }
+    }
+  }
+
+  .make__stamp {
+    @include timed(#{$name}-stamp) {
+      0%,
+      #{at($time + 0.7)} {
+        opacity: 0;
+        transform: scale(1.5);
+        animation-timing-function: $leaving;
+      }
+
+      #{at($time + 0.95)} {
+        opacity: 1;
+        transform: none;
+        animation-timing-function: ease-out;
+      }
+
+      #{at($time + 1.05)} {
+        transform: scale(0.92);
+        animation-timing-function: ease-in-out;
+      }
+
+      #{at($time + 1.2)} {
+        opacity: 1;
+        transform: none;
+        animation-timing-function: $in-and-out;
+      }
+
+      #{at($time + 1.65)},
+      100% {
+        opacity: 0;
+        transform: scale(1.4);
+      }
+    }
+  }
+
+  .make__art {
+    @include timed(#{$name}-art) {
+      0% {
+        opacity: 0;
+        animation-timing-function: step-end;
+      }
+
+      #{at($time + 1.05)},
+      #{at($until)} {
+        opacity: 1;
+      }
+
+      #{at($until + 0.4)},
+      100% {
+        opacity: 0;
+      }
+    }
+  }
+
+  .make__words {
+    @include timed(#{$name}-words) {
+      @include faded($time + 1.6, $until);
+    }
+  }
+}
+
+/// The caption, bar and name of each stage. `$stages` is when each one starts, and `$leave` is when
+/// the last one is over.
+@mixin stages($id, $stages, $leave) {
+  @for $i from 1 through list.length($stages) {
+    $from: list.nth($stages, $i);
+    $last: $i == list.length($stages);
+    $to: if($last, $leave, list.nth($stages, math.min($i + 1, list.length($stages))));
+
+    .#{$id}-says-#{$i} {
+      @include timed(#{$id}-says-#{$i}) {
+        @if $i == 1 {
+          0%,
+          #{at($to)} {
+            opacity: 1;
+          }
+
+          #{at($to + 0.3)},
+          #{at($leave + 0.3)} {
+            opacity: 0;
+          }
+
+          #{at($leave + 0.7)},
+          100% {
+            opacity: 1;
+          }
+        } @else {
+          @include faded($from + 0.15, $to, 0.3);
+        }
+      }
+    }
+
+    .#{$id}-bar-#{$i} {
+      @include timed(#{$id}-bar-#{$i}) {
+        0%,
+        #{at($from)} {
+          transform: scaleX(0);
+        }
+
+        #{at($to)},
+        #{at($leave + 0.5)} {
+          transform: none;
+        }
+
+        #{at($leave + 0.6)},
+        100% {
+          transform: scaleX(0);
+        }
+      }
+    }
+
+    // The name of the current stage stands out.
+    .#{$id}-name-#{$i} {
+      @include timed(#{$id}-name-#{$i}) {
+        0% {
+          color: if($i == 1, var(--yi-fg), inherit);
+          animation-timing-function: step-end;
+        }
+
+        @if $i > 1 {
+          #{at($from)} {
+            color: var(--yi-fg);
+            animation-timing-function: step-end;
+          }
+        }
+
+        #{at($to)},
+        100% {
+          color: inherit;
+        }
+      }
+    }
+  }
+}
+
+// ---- The player ---------------------------------------------------------------------------------
+
+.explain {
+  --start: var(--from);
+  display: grid;
+  gap: 20px;
+  inline-size: 100%;
+  max-inline-size: 520px;
+  margin-inline: auto;
+
+  // Captions take turns in the same place.
+  &__says {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    color: var(--yi-fg-muted);
+    line-height: 1.5;
+    list-style: none;
+    text-wrap: pretty;
+
+    li {
+      grid-area: 1 / 1;
+    }
+
+    b {
+      display: block;
+      margin-block-end: 4px;
+      color: var(--yi-fg);
+      font: 600 18px / 1.35 var(--yi-font-heading);
+      text-wrap: balance;
+    }
+  }
+
+  &__steps {
+    display: flex;
+    align-items: end;
+    gap: 10px;
+
+    button {
+      display: grid;
+      flex: 1;
+      align-content: center;
+      gap: 8px;
+      min-block-size: 44px;
+      min-inline-size: 0;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--yi-fg-muted);
+      font: 500 14px var(--yi-font-body);
+      text-align: start;
+      cursor: pointer;
+
+      &:hover {
+        color: var(--yi-fg);
+      }
+
+      &:focus-visible {
+        border-radius: 4px;
+        outline: 2px solid var(--yi-accent);
+        outline-offset: 3px;
+      }
+    }
+
+    .explain__hold {
+      --yi-icon-size: 20px;
+      flex: none;
+      place-content: center;
+      inline-size: 44px;
+    }
+  }
+
+  &__track {
+    display: block;
+    block-size: 4px;
+    border-radius: 2px;
+    background: var(--yi-line-strong);
+    overflow: hidden;
+
+    > span {
+      display: block;
+      block-size: 100%;
+      background: var(--yi-accent);
+      transform-origin: left;
+    }
+  }
+
+  &--held *,
+  &--held *::before,
+  &--held *::after {
+    animation-play-state: paused !important;
+  }
+}
+
+// Nothing moves for people who asked for that. They see each stage at its fullest instead.
+@media (prefers-reduced-motion: reduce) {
+  .explain {
+    --start: var(--still);
+
+    *,
+    *::before,
+    *::after {
+      animation-play-state: paused !important;
+    }
+
+    .explain__hold {
+      display: none;
+    }
+  }
+}
+
+// ---- The scene ----------------------------------------------------------------------------------
+
+/// A length in the scene, which is drawn 360 wide and 300 high and grows or shrinks to fit.
+@function u($length) {
+  @return calc(#{$length} * var(--u));
+}
+
+/// Puts the middle of something somewhere in the scene.
+@mixin place($x, $y, $width, $height: $width) {
+  position: absolute;
+  inset-block-start: u($y - math.div($height, 2));
+  left: u($x - math.div($width, 2));
+  inline-size: u($width);
+  block-size: u($height);
+}
+
+@function move($x, $y, $scale: 1) {
+  @return translate(u($x), u($y)) scale($scale);
+}
+
+.scene {
+  container-type: inline-size;
+  position: relative;
+  aspect-ratio: 6 / 5;
+  border-radius: 12px;
+  background: var(--yi-tone-1);
+  overflow: hidden;
+}
+
+.board {
+  --u: calc(100cqi / 360);
+  position: absolute;
+  inset: 0;
+  color: var(--yi-fg);
+  font: 500 u(15) / 1.3 var(--yi-font-body);
+  white-space: nowrap;
+
+  > div {
+    position: absolute;
+    inset: 0;
+  }
+
+  .seal {
+    display: block;
+    inline-size: 100%;
+    block-size: 100%;
+  }
+
+  b {
+    font-weight: 600;
+  }
+
+  svg {
+    display: block;
+    overflow: visible;
+  }
+}
+
+// Where the two people are.
+.board .left {
+  @include place(76, 256, 96, 88);
+}
+
+.board .right {
+  @include place(284, 256, 96, 88);
+}
+
+.person {
+  --who: var(--yi-accent);
+  position: absolute;
+  inset: 0;
+
+  &--friend {
+    --who: var(--yi-info);
+  }
+
+  // Light enough for the night sky, and dark enough for a light page.
+  &--nosy {
+    --who: light-dark(#a86f00, #e0a93a);
+  }
+
+  svg {
+    inline-size: 100%;
+  }
+
+  &__body {
+    fill: color-mix(in srgb, var(--who) 32%, var(--yi-surface));
+  }
+
+  &__head {
+    fill: var(--who);
+  }
+
+  &__hat {
+    fill: var(--who);
+    stroke: var(--who);
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 6;
+  }
+
+  &__band {
+    fill: none;
+    stroke: color-mix(in srgb, var(--who) 32%, var(--yi-surface));
+    stroke-width: 3.5;
+  }
+
+  b {
+    position: absolute;
+    inset-block-end: u(3);
+    inset-inline: 0;
+    color: var(--yi-fg);
+    font-size: u(14);
+    text-align: center;
+  }
+}
+
+// A piece of paper with an answer on it. The second part is a number that goes with it.
+.slip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: u(8);
+  box-sizing: border-box;
+  inline-size: 100%;
+  block-size: 100%;
+  border: 1px solid var(--yi-line-strong);
+  border-radius: u(7);
+  background: var(--yi-surface-raised);
+  box-shadow: var(--yi-shadow-card);
+  font-size: u(16);
+
+  mark {
+    margin-inline-start: u(-8);
+    border-radius: u(3);
+    background: color-mix(in srgb, var(--yi-warn) 30%, transparent);
+    color: inherit;
+    font-weight: 700;
+  }
+
+  i {
+    padding: u(2) u(7);
+    border-radius: u(5);
+    background: var(--yi-accent-soft);
+    color: var(--yi-accent-text);
+    font-style: normal;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.six {
+  display: grid;
+  color: var(--yi-fg);
+  font: 600 u(13.5) / 1.28 var(--yi-font-heading);
+  text-align: center;
+}
+
+.badge {
+  --icon: #{u(17)};
+  display: grid;
+  place-content: center;
+  border-radius: 50%;
+  background: var(--yi-fg-muted);
+  color: var(--yi-on-solid);
+
+  .yi-icon {
+    --yi-icon-size: var(--icon);
+    stroke-width: 3;
+  }
+
+  &--ok {
+    background: var(--yi-ok);
+  }
+
+  &--no {
+    background: var(--yi-warn);
+  }
+}
+
+// Somewhere that a picture is made. Everything in it starts from the same middle.
+.make {
+  position: absolute;
+
+  > span {
+    position: absolute;
+  }
+
+  &__ghost {
+    @include place(36, 36, 92, 38);
+  }
+
+  &__art {
+    inset: 0;
+  }
+
+  &__stamp {
+    inset: u(-1);
+    display: grid;
+    place-content: center;
+    border-radius: 14%;
+    background: var(--yi-accent-solid);
+    box-shadow: 0 u(6) u(16) rgb(0 0 0 / 0.25);
+    color: var(--yi-on-solid);
+
+    .yi-icon {
+      --yi-icon-size: #{u(38)};
+      stroke-width: 1.8;
+    }
+  }
+
+  &__words {
+    inset-block-start: calc(100% + #{u(7)});
+    inset-inline: u(-30);
+  }
+
+  &--side .make__ghost {
+    @include place(32, 32, 88, 36);
+  }
+
+  &--side .make__words {
+    inset: 0 auto 0 calc(100% + #{u(12)});
+    display: grid;
+    align-content: center;
+
+    .six {
+      text-align: start;
+    }
+  }
+}
+
+// A picture that somebody has already, with its words under it.
+.kept {
+  position: absolute;
+
+  .six {
+    position: absolute;
+    inset-block-start: calc(100% + #{u(7)});
+    inset-inline: u(-30);
+  }
+}
+
+// ---- How it works -------------------------------------------------------------------------------
+
+// `explain/how_it_works.rs` has the same times for its stages.
+$end: 36;
+$share: 11.6;
+$wait: 19.6;
+$check: 26;
+$leave: 34.9;
+
+@include stages(how, (0, $share, $wait, $check), $leave);
+
+// The same answer twice, and then one that is nearly the same, each on its own row.
+$rows: (
+  1: (
+    0.2,
+    54,
+  ),
+  2: (
+    3.4,
+    150,
+  ),
+  3: (
+    6.8,
+    246,
+  ),
+);
+
+@each $row, $place in $rows {
+  $time: list.nth($place, 1);
+  $y: list.nth($place, 2);
+
+  .how-row-#{$row} {
+    position: absolute;
+    inset-block-start: u($y - 32);
+    inset-inline: 0;
+    block-size: u(64);
+    @include timed(how-row-#{$row}) {
+      @include arrived($time, $share, translate(u(-16), 0));
+    }
+  }
+
+  .how-make-#{$row} {
+    @include place(214, $y, 64);
+    @include made(how-make-#{$row}, $time + 0.9, translate(u(-114), 0), $share);
+  }
+}
+
+.row-in {
+  .person {
+    inset: auto;
+    @include place(30, 33, 42, 39);
+  }
+
+  .slip {
+    @include place(100, 32, 88, 36);
+  }
+
+  > .yi-icon {
+    --yi-icon-size: #{u(22)};
+    @include place(162, 32, 22);
+    color: var(--yi-fg-subtle);
+  }
+}
+
+.how-equal {
+  @include place(214, 102, 25);
+  @include timed(how-equal) {
+    @include popped(6, $share);
+  }
+}
+
+.how-unequal {
+  @include place(214, 198, 25);
+  @include timed(how-unequal) {
+    @include popped(9.4, $share);
+  }
+}
+
+// Then two people, with what each of them has above them.
+.how-duo {
+  @include timed(how-duo) {
+    @include arrived($share + 0.4, $leave, translate(0, u(20)));
+  }
+}
+
+.how-mine,
+.how-sent {
+  @include place(76, 34, 92, 38);
+}
+
+.how-make-4 {
+  @include place(76, 108, 72);
+  @include made(how-make-4, $share + 1.5, translate(0, u(-74)), $check + 0.3);
+}
+
+// It is a copy, so it stays out of sight until the one under it is finished.
+.how-copy {
+  @include place(284, 108, 72);
+  @include timed(how-copy) {
+    @include travelled($share + 4.1, $share + 5.4, translate(u(-208), 0), $leave);
+  }
+
+  .six {
+    @include timed(how-copy-words) {
+      @include faded($share + 5.4, $leave, 0.3);
+    }
+  }
+}
+
+.how-lock {
+  --icon: #{u(13)};
+  @include place(92, 2, 24);
+  @include timed(how-lock) {
+    @include popped($share + 6, $check);
+  }
+}
+
+.how-clock {
+  @include place(180, 100, 68);
+  @include timed(how-clock) {
+    @include popped($wait + 0.2, $check - 0.4);
+  }
+
+  svg {
+    fill: none;
+    stroke: var(--yi-fg);
+    stroke-linecap: round;
+    stroke-width: 3.5;
+  }
+
+  circle {
+    fill: var(--yi-surface);
+    stroke: var(--yi-accent);
+  }
+}
+
+@each $hand, $turns in (hours: 1.25, minutes: 15) {
+  .how-#{$hand} {
+    @include timed(how-#{$hand}) {
+      0%,
+      #{at($wait + 0.8)} {
+        transform: rotate(0deg);
+        animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+      }
+
+      #{at($check - 0.9)},
+      100% {
+        transform: rotate(#{$turns * 360}deg);
+      }
+    }
+  }
+}
+
+.how-later {
+  @include place(180, 152, 130, 20);
+  font-size: u(14);
+  text-align: center;
+}
+
+@for $i from 1 through 4 {
+  .how-later-#{$i} {
+    @include timed(how-later-#{$i}) {
+      @include faded($wait - 0.1 + $i * 1.2, if($i == 4, $check - 0.5, $wait + 1 + $i * 1.2), 0.15);
+    }
+  }
+}
+
+.how-sent {
+  transform: translate(u(208), 0);
+  @include timed(how-sent) {
+    0% {
+      opacity: 0;
+      transform: none;
+      animation-timing-function: step-end;
+    }
+
+    #{at($check + 0.9)} {
+      opacity: 1;
+      transform: none;
+      animation-timing-function: $in-and-out;
+    }
+
+    #{at($check + 2.1)},
+    100% {
+      opacity: 1;
+      transform: translate(u(208), 0);
+    }
+  }
+}
+
+.how-make-5 {
+  @include place(180, 108, 72);
+  @include made(how-make-5, $check + 2.6, translate(u(104), u(-74)), $leave, translate(0, u(-74)));
+}
+
+.how-match {
+  --icon: #{u(20)};
+  @include place(232, 108, 30);
+  @include timed(how-match) {
+    @include popped($check + 5, $leave);
+  }
+}
+
+// ---- Why guessing matters -----------------------------------------------------------------------
+
+// `explain/guessing.rs` has the same times for its stages.
+$end: 47;
+$roll: 11;
+$again: 18.9;
+$grow: 26;
+$show: 37.5;
+$leave: 45.9;
+
+@include stages(guess, (0, $roll, $grow, $show), $leave);
+
+// When each wine is tried. The last of them is the answer.
+$tries: 1.4, 2.4, 3.3, 4.1, 4.8, 5.4, 5.95, 6.5;
+$found: 7;
+$row: 36;
+
+.guess-try {
+  @include timed(guess-try) {
+    0%,
+    #{at($roll)} {
+      opacity: 1;
+    }
+
+    #{at($roll + 0.4)},
+    #{at($again)} {
+      opacity: 0;
+    }
+
+    #{at($again + 0.5)},
+    #{at($grow)} {
+      opacity: 1;
+    }
+
+    #{at($grow + 0.5)},
+    #{at($end - 0.5)} {
+      opacity: 0;
+    }
+
+    100% {
+      opacity: 1;
+    }
+  }
+}
+
+.guess-target {
+  @include place(70, 66, 88);
+
+  &::after {
+    position: absolute;
+    inset: u(-5);
+    border: u(3) solid var(--yi-ok);
+    border-radius: 17%;
+    opacity: 0;
+    content: "";
+  }
+
+  &--1 {
+    @include timed(guess-target-1) {
+      0% {
+        opacity: 1;
+        animation-timing-function: step-end;
+      }
+
+      #{at($roll + 1)} {
+        opacity: 0;
+        animation-timing-function: step-end;
+      }
+
+      #{at($show)},
+      100% {
+        opacity: 1;
+      }
+    }
+
+    &::after {
+      @include timed(guess-target-found) {
+        @include faded($found, $roll, 0.2);
+      }
+    }
+  }
+
+  &--2 {
+    @include timed(guess-target-2) {
+      @include shown($roll + 1 $show);
+    }
+  }
+}
+
+.guess-label {
+  @include place(70, 126, 120, 20);
+  color: var(--yi-fg-muted);
+  font-size: u(14);
+  text-align: center;
+}
+
+.guess-list {
+  position: absolute;
+  inset-block-start: u(16);
+  left: u(136);
+  inline-size: u(212);
+  block-size: u(268);
+  border-radius: u(10);
+  background: var(--yi-surface);
+  box-shadow: var(--yi-shadow-card);
+  overflow: hidden;
+
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: u(10);
+    block-size: u($row);
+    padding-inline: u(10);
+
+    > span:not(.seal) {
+      position: relative;
+    }
+
+    > i {
+      margin-inline-start: u(-4);
+      color: var(--yi-accent-text);
+      font-style: normal;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    > .seal {
+      inline-size: u(24);
+      block-size: u(24);
+    }
+
+    > .yi-icon {
+      --yi-icon-size: #{u(18)};
+      flex: none;
+      margin-inline-start: auto;
+      color: var(--yi-fg-subtle);
+      stroke-width: 2.5;
+    }
+  }
+}
+
+.guess-count {
+  position: relative;
+  z-index: 1;
+  block-size: u(28);
+  border-block-end: 1px solid var(--yi-line);
+  background: var(--yi-surface);
+  font-size: u(14);
+
+  b {
+    position: absolute;
+    inset: 0 u(12);
+    line-height: u(28);
+  }
+}
+
+.guess-few {
+  @include timed(guess-few) {
+    0%,
+    #{at($again + 1.3)} {
+      opacity: 1;
+    }
+
+    #{at($again + 1.5)},
+    #{at($show)} {
+      opacity: 0;
+    }
+
+    #{at($show + 1)},
+    100% {
+      opacity: 1;
+    }
+  }
+}
+
+.guess-many {
+  color: var(--yi-accent-text);
+  @include timed(guess-many) {
+    @include faded($again + 1.5, $show, 0.3);
+  }
+}
+
+.guess-window {
+  position: relative;
+  block-size: u(240);
+}
+
+// The list stops for each try, with the one being tried in the third row.
+.guess-wines {
+  @include timed(guess-wines) {
+    0% {
+      transform: translateY(u($row * 2));
+    }
+
+    @each $time in $tries {
+      $i: list.index($tries, $time);
+
+      @if $i > 1 {
+        #{at($time - 0.32)} {
+          transform: translateY(u($row * (4 - $i)));
+          animation-timing-function: $in-and-out;
+        }
+
+        #{at($time - 0.05)} {
+          transform: translateY(u($row * (3 - $i)));
+        }
+      }
+    }
+
+    #{at($show)} {
+      transform: translateY(u($row * (3 - list.length($tries))));
+      animation-timing-function: step-end;
+    }
+
+    #{at($show + 1)},
+    100% {
+      transform: translateY(u($row * 2));
+    }
+  }
+
+  // They are gone by the time the longer list arrives.
+  li {
+    @include timed(guess-wine) {
+      0% {
+        opacity: 1;
+        animation-timing-function: step-end;
+      }
+
+      #{at($roll + 1)} {
+        opacity: 0;
+        animation-timing-function: step-end;
+      }
+
+      #{at($show)},
+      100% {
+        opacity: 1;
+      }
+    }
+  }
+}
+
+@each $time in $tries {
+  $i: list.index($tries, $time);
+  $right: $i == list.length($tries);
+
+  .guess-wines li:nth-child(#{$i}) {
+    > .yi-icon {
+      @if $right {
+        color: var(--yi-ok);
+      }
+      @include timed(guess-mark-#{$i}) {
+        @include popped(if($right, $found, $time + 0.15), $show);
+      }
+    }
+
+    @if $right {
+      // It doesn't stand out until it is found.
+      > span:not(.seal) {
+        @include timed(guess-right) {
+          0% {
+            font-weight: inherit;
+            animation-timing-function: step-end;
+          }
+
+          #{at($found)} {
+            font-weight: 700;
+            animation-timing-function: step-end;
+          }
+
+          #{at($show)},
+          100% {
+            font-weight: inherit;
+          }
+        }
+      }
+    } @else {
+      > * {
+        @include timed(guess-tried-#{$i}) {
+          0%,
+          #{at($time + 0.15)} {
+            opacity: 1;
+          }
+
+          #{at($time + 0.4)},
+          #{at($show)} {
+            opacity: 0.5;
+          }
+
+          #{at($show + 1)},
+          100% {
+            opacity: 1;
+          }
+        }
+      }
+
+      // A line through it.
+      > span:not(.seal)::after {
+        position: absolute;
+        inset: auto u(-3);
+        inset-block-start: 50%;
+        block-size: u(2);
+        background: currentcolor;
+        content: "";
+        transform-origin: left;
+        @include timed(guess-line-#{$i}) {
+          0%,
+          #{at($time + 0.1)} {
+            transform: scaleX(0);
+          }
+
+          #{at($time + 0.35)},
+          #{at($show)} {
+            transform: none;
+          }
+
+          #{at($show + 1)},
+          100% {
+            transform: scaleX(0);
+          }
+        }
+      }
+    }
+  }
+}
+
+// Nobody gets as far as these.
+.guess-wines li:nth-child(n + #{list.length($tries) + 1}) > .yi-icon {
+  visibility: hidden;
+}
+
+// What is being tried has a box around it.
+.guess-aim {
+  position: absolute;
+  inset-block-start: u($row * 2);
+  inset-inline: u(4);
+  block-size: u($row);
+  box-sizing: border-box;
+  border: u(2) solid var(--yi-warn);
+  border-radius: u(7);
+  @include timed(guess-aim) {
+    0% {
+      border-color: var(--yi-warn);
+      opacity: 1;
+      animation-timing-function: step-end;
+    }
+
+    #{at($found)} {
+      border-color: var(--yi-ok);
+      opacity: 1;
+      animation-timing-function: step-end;
+    }
+
+    #{at($roll + 1)} {
+      border-color: var(--yi-warn);
+      opacity: 0;
+      animation-timing-function: step-end;
+    }
+
+    #{at($show)},
+    100% {
+      border-color: var(--yi-warn);
+      opacity: 1;
+    }
+  }
+}
+
+// The longer list is drawn full size, and then from far enough away to see all of it.
+.guess-sheet {
+  position: absolute;
+  inset-block-start: 0;
+  left: 0;
+  inline-size: u(212 * 6);
+  block-size: u($row * 40);
+  background: var(--yi-surface);
+  transform-origin: 0 0;
+  @include timed(guess-sheet) {
+    0% {
+      opacity: 0;
+      transform: none;
+      animation-timing-function: step-end;
+    }
+
+    #{at($roll + 1)},
+    #{at($again + 2.3)} {
+      opacity: 1;
+      transform: none;
+      animation-timing-function: cubic-bezier(0.4, 0, 0.1, 1);
+    }
+
+    #{at($again + 4.8)} {
+      opacity: 1;
+      transform: scale(math.div(1, 6));
+      animation-timing-function: step-end;
+    }
+
+    #{at($show)},
+    100% {
+      opacity: 0;
+      transform: none;
+    }
+  }
+
+  ul {
+    position: absolute;
+    inset-block-start: 0;
+    left: 0;
+    inline-size: u(212);
+    background: var(--yi-surface);
+  }
+
+  li > .yi-icon {
+    display: none;
+  }
+
+  // What is under it is the same as the rest, once it is too small to read.
+  ul {
+    @include timed(guess-near) {
+      0%,
+      #{at($again + 3.5)} {
+        opacity: 1;
+      }
+
+      #{at($again + 3.8)},
+      100% {
+        opacity: 0;
+      }
+    }
+  }
+}
+
+.sheet__bar {
+  fill: var(--yi-fg-subtle);
+}
+
+.guess-nosy {
+  @include timed(guess-nosy) {
+    0%,
+    #{at($roll)} {
+      opacity: 1;
+      transform: none;
+      animation-timing-function: $leaving;
+    }
+
+    #{at($roll + 0.5)} {
+      opacity: 0;
+      transform: translate(u(-60), 0);
+      animation-timing-function: step-end;
+    }
+
+    #{at($again)} {
+      opacity: 0;
+      transform: translate(u(-60), 0);
+      animation-timing-function: $settle;
+    }
+
+    #{at($again + 0.6)},
+    #{at($show)} {
+      opacity: 1;
+      transform: none;
+    }
+
+    #{at($show + 0.4)},
+    #{at($end - 0.5)} {
+      opacity: 0;
+      transform: none;
+    }
+
+    100% {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+
+// They jump when they find the answer, and shake their head once the list is hopeless.
+.person--nosy {
+  @include timed(guess-nosy-moves) {
+    0%,
+    #{at($found + 0.4)},
+    #{at($found + 0.8)},
+    #{at($grow + 6)},
+    #{at($grow + 7.2)},
+    100% {
+      transform: none;
+    }
+
+    #{at($found + 0.6)} {
+      transform: translate(0, u(-7));
+    }
+
+    #{at($grow + 6.2)},
+    #{at($grow + 6.6)},
+    #{at($grow + 7)} {
+      transform: translate(u(-4), 0);
+    }
+
+    #{at($grow + 6.4)},
+    #{at($grow + 6.8)} {
+      transform: translate(u(4), 0);
+    }
+  }
+}
+
+.guess-found {
+  @include place(48, -24, 88, 28);
+  border-radius: u(14);
+  background: var(--yi-ok);
+  color: var(--yi-on-solid);
+  font-size: u(14);
+  line-height: u(28);
+  text-align: center;
+  transform-origin: 50% 130%;
+  @include timed(guess-found) {
+    @include popped($found + 0.4, $roll - 0.2);
+  }
+
+  &::after {
+    position: absolute;
+    inset-block-start: calc(100% - 1px);
+    left: calc(50% - #{u(6)});
+    border: u(6) solid transparent;
+    border-block-start-color: var(--yi-ok);
+    content: "";
+  }
+}
+
+// The dice is rolled along the ground, and what it shows goes next to the answer.
+.guess-roll {
+  @include timed(guess-roll) {
+    @include arrived($roll + 0.4, $again - 0.3, translate(0, u(20)));
+  }
+}
+
+.guess-pair {
+  @include place(96, 60, 136, 42);
+
+  // There is a gap until the number gets there.
+  i {
+    @include timed(guess-pair-number) {
+      0% {
+        background: none;
+        color: transparent;
+        animation-timing-function: step-end;
+      }
+
+      #{at($roll + 4.3)},
+      100% {
+        background: var(--yi-accent-soft);
+        color: var(--yi-accent-text);
+      }
+    }
+    outline: u(1.5) dashed var(--yi-accent-line);
+  }
+}
+
+.guess-arrow {
+  --yi-icon-size: #{u(24)};
+  @include place(196, 60, 24);
+  color: var(--yi-fg-subtle);
+}
+
+.guess-dice {
+  @include place(216, 250, 78);
+  @include timed(guess-dice) {
+    0%,
+    #{at($roll + 1.2)} {
+      opacity: 0;
+      transform: move(-96, -8, 0.4);
+      animation-timing-function: cubic-bezier(0.2, 0.6, 0.5, 1);
+    }
+
+    #{at($roll + 1.55)} {
+      opacity: 1;
+      transform: move(-66, -72, 0.85);
+      animation-timing-function: cubic-bezier(0.5, 0, 0.8, 0.5);
+    }
+
+    #{at($roll + 1.95)} {
+      transform: move(-34, 0);
+      animation-timing-function: cubic-bezier(0.2, 0.5, 0.5, 1);
+    }
+
+    #{at($roll + 2.25)} {
+      transform: move(-16, -34);
+      animation-timing-function: cubic-bezier(0.5, 0, 0.8, 0.5);
+    }
+
+    #{at($roll + 2.55)} {
+      transform: move(-4, 0);
+      animation-timing-function: cubic-bezier(0.2, 0.5, 0.5, 1);
+    }
+
+    #{at($roll + 2.72)} {
+      transform: move(-1, -10);
+      animation-timing-function: cubic-bezier(0.5, 0, 0.8, 0.5);
+    }
+
+    #{at($roll + 2.9)},
+    100% {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  > div {
+    position: absolute;
+    inset: 0;
+    @include timed(guess-tumble) {
+      0%,
+      #{at($roll + 1.2)} {
+        transform: rotate(-760deg);
+        animation-timing-function: cubic-bezier(0.2, 0.5, 0.5, 1);
+      }
+
+      #{at($roll + 2.9)},
+      100% {
+        transform: none;
+      }
+    }
+  }
+
+  b {
+    position: absolute;
+    inset: u(27) 0 auto;
+    color: var(--yi-on-solid);
+    font-size: u(20);
+    line-height: 1;
+    text-align: center;
+  }
+}
+
+@for $i from 1 through 6 {
+  .dice__#{$i} {
+    @include timed(guess-dice-#{$i}) {
+      @include shown($roll + 1 + $i * 0.22 $roll + 1.22 + $i * 0.22);
+    }
+  }
+}
+
+.dice__last {
+  @include timed(guess-dice-last) {
+    @include shown($roll + 2.54 $show);
+  }
+}
+
+.dice__edge {
+  fill: var(--yi-accent-solid);
+}
+
+.dice__side {
+  fill: rgb(0 0 0 / 0.16);
+}
+
+.dice__top {
+  fill: rgb(255 255 255 / 0.14);
+}
+
+.dice__lines {
+  fill: none;
+  stroke: color-mix(in srgb, var(--yi-on-solid) 55%, transparent);
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+
+.guess-number {
+  @include place(128, 60, 36, 26);
+  box-sizing: border-box;
+  border: u(1.5) solid var(--yi-accent);
+  border-radius: u(5);
+  background: var(--yi-surface-raised);
+  color: var(--yi-accent-text);
+  font-size: u(16);
+  line-height: u(23);
+  text-align: center;
+  @include timed(guess-number) {
+    0% {
+      opacity: 0;
+      transform: move(88, 180);
+      animation-timing-function: step-end;
+    }
+
+    #{at($roll + 3.4)} {
+      opacity: 1;
+      transform: move(88, 180);
+      animation-timing-function: $in-and-out;
+    }
+
+    #{at($roll + 4.3)} {
+      opacity: 1;
+      transform: none;
+      animation-timing-function: step-end;
+    }
+
+    #{at($roll + 4.35)},
+    100% {
+      opacity: 0;
+      transform: none;
+    }
+  }
+}
+
+.guess-make-1 {
+  @include place(284, 60, 76);
+  @include made(guess-make-1, $roll + 4.7, translate(u(-188), 0), $again - 0.3);
+
+  .make__ghost {
+    @include place(38, 38, 136, 42);
+  }
+}
+
+// ---- The list gets further away -----------------------------------------------------------------
+
+.guess-night {
+  background: radial-gradient(circle at 60% 62%, #1d2350, #0b0e22 75%);
+  @include timed(guess-night) {
+    @include faded($grow, $show, 0.7);
+  }
+}
+
+.guess-zoom {
+  // Where the whole list was, and then where the Milky Way is.
+  @include place(242, 164, 212, 240);
+  @include timed(guess-zoom) {
+    0%,
+    #{at($grow + 1.3)} {
+      opacity: 1;
+      transform: none;
+      animation-timing-function: $in-and-out;
+    }
+
+    #{at($grow + 2.4)} {
+      opacity: 1;
+      transform: move(-26, 36, 0.5);
+      animation-timing-function: $in-and-out;
+    }
+
+    #{at($grow + 3.6)} {
+      opacity: 1;
+      transform: move(-28, 30, 0.17);
+      animation-timing-function: $in-and-out;
+    }
+
+    #{at($grow + 5)} {
+      opacity: 1;
+      transform: move(-28, 30, 0.04);
+      animation-timing-function: linear;
+    }
+
+    #{at($grow + 5.8)},
+    100% {
+      opacity: 0;
+      transform: move(-28, 30, 0.026);
+    }
+  }
+
+  svg {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+  }
+
+  // There are 11 each way, with the one that was there before in the middle.
+  .guess-others {
+    inset: u(-1260) auto auto u(-1120);
+    inline-size: u(2464);
+    max-inline-size: none;
+    block-size: u(2772);
+    @include timed(guess-others) {
+      @include faded($grow + 1.6, $grow + 3.7, 0.5);
+    }
+  }
+}
+
+// Once the lists are only specks, this has many more of them.
+.guess-specks {
+  // The same distance apart as the lists are at the end of that.
+  @include place(214, 194, 528.6, 514.1);
+  mask: radial-gradient(closest-side, #000 40%, transparent);
+  @include timed(guess-specks) {
+    0%,
+    #{at($grow + 3.6)} {
+      transform: scale(4.25);
+      animation-timing-function: $in-and-out;
+    }
+
+    #{at($grow + 5)} {
+      transform: none;
+      animation-timing-function: linear;
+    }
+
+    #{at($grow + 5.8)},
+    100% {
+      transform: scale(0.65);
+    }
+  }
+
+  svg {
+    inline-size: 100%;
+    block-size: 100%;
+    fill: #7f8cba;
+    @include timed(guess-specks-shown) {
+      @include faded($grow + 3.6, $grow + 5, 0.55);
+    }
+  }
+}
+
+.guess-galaxy {
+  @include place(214, 194, 290);
+  @include timed(guess-galaxy) {
+    0%,
+    #{at($grow + 5)} {
+      opacity: 0;
+      transform: rotate(-20deg) scale(2.6, 1.4);
+      animation-timing-function: cubic-bezier(0.1, 0.6, 0.3, 1);
+    }
+
+    #{at($grow + 6)} {
+      opacity: 1;
+    }
+
+    #{at($grow + 7.6)},
+    100% {
+      opacity: 1;
+      transform: rotate(-20deg) scale(1.16, 0.62);
+    }
+  }
+
+  svg {
+    fill: none;
+    stroke-linecap: round;
+  }
+}
+
+.guess-turning {
+  @include timed(guess-turning) {
+    0%,
+    #{at($grow + 4.9)} {
+      transform: rotate(0deg);
+    }
+
+    #{at($show + 0.6)},
+    100% {
+      transform: rotate(50deg);
+    }
+  }
+}
+
+.guess-digits {
+  color: #fff;
+  font: 600 u(19) / 1.35 var(--yi-font-body);
+  font-variant-numeric: tabular-nums;
+  @include timed(guess-digits) {
+    @include faded($grow + 0.5, $show, 0.4);
+  }
+
+  // Keeps what is behind it from getting in the way.
+  &::before {
+    position: absolute;
+    inset: 0 0 auto;
+    block-size: u(112);
+    background: linear-gradient(rgb(11 14 34 / 0.94) 76%, transparent);
+    content: "";
+    @include timed(guess-digits-behind) {
+      @include faded($grow + 1.3, $show, 0.8);
+    }
+  }
+
+  > span {
+    position: absolute;
+    left: u(24);
+
+    @for $i from 1 through 3 {
+      &:nth-child(#{$i}) {
+        inset-block-start: u($i * 25 - 11);
+        @include timed(guess-digits-#{$i}) {
+          0%,
+          #{at($grow + 1.3 + ($i - 1) * 1.25)} {
+            clip-path: inset(0 if($i == 1, math.div(24, 26) * 100%, 100%) 0 0);
+            animation-timing-function: steps(if($i == 1, 24, 26), end);
+          }
+
+          #{at($grow + 2.3 + ($i - 1) * 1.25)},
+          100% {
+            clip-path: inset(0);
+          }
+        }
+      }
+    }
+  }
+
+  em {
+    color: #ff9cc6;
+    font-style: normal;
+  }
+}
+
+// ---- And it can still be checked ----------------------------------------------------------------
+
+.guess-check {
+  @include timed(guess-check) {
+    @include arrived($show + 0.4, $leave, translate(0, u(20)));
+  }
+}
+
+.guess-mine,
+.guess-sent {
+  @include place(92, 34, 156, 40);
+}
+
+// The number is long, so these are a little smaller.
+.guess-check {
+  .slip {
+    gap: u(6);
+    font-size: u(15);
+
+    i {
+      padding-inline: u(5);
+      font-size: u(13);
+    }
+  }
+}
+
+.guess-kept {
+  @include place(284, 108, 72);
+}
+
+.guess-sent {
+  @include timed(guess-sent) {
+    0%,
+    #{at($show + 1.6)} {
+      transform: none;
+      animation-timing-function: $in-and-out;
+    }
+
+    #{at($show + 2.8)},
+    100% {
+      transform: translate(u(176), 0);
+    }
+  }
+}
+
+.guess-make-2 {
+  @include place(180, 108, 72);
+  @include made(guess-make-2, $show + 3.2, translate(u(88), u(-74)), $leave, move(40, -64, 0.6));
+
+  .make__ghost {
+    @include place(36, 36, 156, 40);
+  }
+}
+
+.guess-match {
+  --icon: #{u(20)};
+  @include place(232, 108, 30);
+  @include timed(guess-match) {
+    @include popped($show + 5.6, $leave);
+  }
+}

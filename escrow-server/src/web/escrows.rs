@@ -10,12 +10,13 @@ use actix_web::http::header::{
 };
 use actix_web::{HttpRequest, HttpResponse, web};
 use escrow_api::{
-    Custody, Escrow, EscrowPage, MAX_LABEL_CHARS, NewEscrow, Opening, Original, ProblemCode,
-    Release, State,
+    Custody, Escrow, EscrowPage, Expiry, MAX_LABEL_CHARS, MIN_KEEP_DAYS, NewEscrow, Opening,
+    Original, ProblemCode, Release, State,
 };
 use escrow_proof::{Proof, Salt, Words};
 use futures_util::stream;
 use human_errors::{Error, ResultExt, system};
+use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 
 use super::error::Failure;
@@ -31,6 +32,12 @@ use crate::db::escrows::{
 
 const PAGE: usize = 50;
 
+/// For a clock that is a little behind ours, and for the time a request takes to get here.
+const EARLIEST_LEEWAY: SignedDuration = SignedDuration::from_mins(10);
+
+/// For the last allowed day to count in full, wherever in the world it is chosen.
+const LATEST_LEEWAY: SignedDuration = SignedDuration::from_hours(24);
+
 pub fn routes(config: &mut web::ServiceConfig) {
     config
         .route("/escrows", web::get().to(mine))
@@ -41,7 +48,8 @@ pub fn routes(config: &mut web::ServiceConfig) {
         .route("/escrows/{proof}/content", web::get().to(content))
         .route("/escrows/{proof}/release", web::post().to(release))
         .route("/escrows/{proof}/withdraw", web::post().to(withdraw))
-        .route("/escrows/{proof}/erase", web::post().to(erase));
+        .route("/escrows/{proof}/erase", web::post().to(erase))
+        .route("/escrows/{proof}/expiry", web::post().to(expiry));
 }
 
 #[derive(Deserialize)]
@@ -67,7 +75,10 @@ async fn mine(
     let mut rows = app
         .db
         .escrows_of(account.user.id, wanted, query.before, PAGE + 1)
-        .await?;
+        .await?
+        .ok_or_else(|| {
+            Failure::bad_request("Some of these have expired. Reload the page to see the rest.")
+        })?;
     let more = rows.len() > PAGE;
     rows.truncate(PAGE);
     let mut escrows = Vec::with_capacity(rows.len());
@@ -82,7 +93,7 @@ async fn mine(
 
 async fn seal(
     app: web::Data<App>,
-    account: Result<Account, Failure>,
+    account: Account,
     request: HttpRequest,
     payload: web::Payload,
 ) -> Result<HttpResponse, Failure> {
@@ -92,29 +103,15 @@ async fn seal(
         label,
         custody,
         guessable,
-        anonymous,
+        expires_at,
         salt,
         original,
     } = submission.details.clone();
-    // Never assumed from there being no account: a session may have ended while they were writing,
-    // and then they would lose control of it without knowing.
-    let account = match anonymous {
-        true => None,
-        false => Some(account?),
-    };
-    let user = account.as_ref().map(|account| &account.user);
-    if anonymous {
-        if app.config.limits.anonymous_seals_per_day == 0 {
-            return Err(Failure::sign_in_required());
-        }
-        if custody != Custody::None {
-            return Err(Failure::bad_request(
-                "The server only keeps things for people who are signed in. Nothing was stored.",
-            ));
-        }
-        limit(&app.anonymous_limit, &app, &request)?;
-    }
     let label = valid_label(&label)?;
+    let expires_at = match expires_at {
+        Some(chosen) => valid_expiry(&app, chosen)?,
+        None => Timestamp::now() + days(app.info().default_keep_days()),
+    };
 
     let salt = match (guessable, custody, salt) {
         (true, Custody::Salt, _) | (true, _, Some(_)) => {
@@ -136,8 +133,7 @@ async fn seal(
             if app.db.escrow(proof).await?.is_some() {
                 return Err(already_sealed(guessable));
             }
-            let account = account.as_ref().ok_or_else(Failure::sign_in_required)?;
-            check_room(&app, account, &request).await?;
+            check_room(&app, &account, &request).await?;
             let (store, key) = new_key(&app)?;
             let sealed = submission
                 .seal_original(&app, &store, &proof, &salt, original)
@@ -183,17 +179,20 @@ async fn seal(
         .register(
             NewStoredEscrow {
                 proof,
-                user_id: user.map(|user| user.id),
+                user_id: account.user.id,
                 label,
                 custody,
                 guessable,
+                expires_at,
                 secrets,
             },
             app.config.limits,
         )
         .await?;
     match registered {
-        Registered::Yes(row) => Ok(HttpResponse::Created().json(describe(&app, &row, user).await?)),
+        Registered::Yes(row) => {
+            Ok(HttpResponse::Created().json(describe(&app, &row, Some(&account.user)).await?))
+        }
         Registered::AlreadySealed => Err(already_sealed(guessable)),
         Registered::OverLimit(reached) => Err(over_limit(reached)),
         Registered::WordsTaken => Err(Failure::conflict(
@@ -276,10 +275,12 @@ async fn content(
             if seq == segments {
                 return Ok::<_, StreamFailed>(None);
             }
-            let segment = db
-                .segment(proof, seq)
-                .await?
-                .ok_or_else(|| system("An original was withdrawn while it was being sent.", &[]))?;
+            let segment = db.segment(proof, seq).await?.ok_or_else(|| {
+                system(
+                    "An original was withdrawn or expired while it was being sent.",
+                    &[],
+                )
+            })?;
             let opened = opener.open(&segment)?;
             Ok(Some((web::Bytes::from(opened), (opener, seq + 1))))
         }
@@ -320,6 +321,8 @@ async fn release(
     let mut secrets = NewSecrets::default();
     let store = match store_of(&app, &row).await? {
         Some(store) => store,
+        // It expired while the request was arriving, and its key has been destroyed.
+        None if app.db.escrow(proof).await?.is_none() => return Err(no_such_escrow()),
         None => {
             let (store, key) = new_key(&app)?;
             secrets.key = Some(key);
@@ -377,6 +380,24 @@ async fn erase(
     proof: web::Path<Proof>,
 ) -> Result<web::Json<Escrow>, Failure> {
     end(&app, account, *proof, Ending::Erase).await
+}
+
+/// Changes when it will be forgotten.
+async fn expiry(
+    app: web::Data<App>,
+    account: Account,
+    proof: web::Path<Proof>,
+    chosen: web::Json<Expiry>,
+) -> Result<web::Json<Escrow>, Failure> {
+    find_own(&app, *proof, &account).await?;
+    let expires_at = valid_expiry(&app, chosen.expires_at)?;
+    let changed = app
+        .db
+        .set_expiry(*proof, account.user.id, expires_at)
+        .await?;
+    // It was there a moment ago, so it has only just expired.
+    let row = changed.ok_or_else(no_such_escrow)?;
+    Ok(web::Json(describe(&app, &row, Some(&account.user)).await?))
 }
 
 async fn end(
@@ -442,6 +463,7 @@ async fn describe(app: &App, row: &StoredEscrow, viewer: Option<&User>) -> Resul
         created_at: row.created_at,
         released_at: row.released_at,
         ended_at: row.ended_at,
+        expires_at: row.expires_at,
         opening: match row.state {
             State::Released => open(app, row).await?,
             State::Sealed | State::Withdrawn | State::Erased => None,
@@ -524,6 +546,28 @@ fn valid_label(label: &str) -> Result<String, Failure> {
     Ok(label.to_owned())
 }
 
+/// Checks when somebody wants an escrow to expire.
+fn valid_expiry(app: &App, chosen: Timestamp) -> Result<Timestamp, Failure> {
+    let now = Timestamp::now();
+    if chosen < now + days(MIN_KEEP_DAYS) - EARLIEST_LEEWAY {
+        return Err(Failure::bad_request(
+            "A seal has to be kept for at least a day. Choose a later date.",
+        ));
+    }
+    let longest = app.config.limits.max_keep_days;
+    if chosen > now + days(longest) + LATEST_LEEWAY {
+        return Err(Failure::bad_request(format!(
+            "This server keeps seals for up to {longest} {}. Choose an earlier date.",
+            if longest == 1 { "day" } else { "days" }
+        )));
+    }
+    Ok(chosen)
+}
+
+fn days(count: u32) -> SignedDuration {
+    SignedDuration::from_hours(24 * i64::from(count))
+}
+
 fn attachment(name: Option<String>) -> ContentDisposition {
     ContentDisposition {
         disposition: DispositionType::Attachment,
@@ -561,9 +605,6 @@ fn over_limit(reached: Reached) -> Failure {
         }
         Reached::SealsPerDay => {
             "You've made as many seals as you can in one day. Please try again tomorrow."
-        }
-        Reached::AnonymousSealsPerDay => {
-            "Too many people have sealed things here today without signing in. Sign in, or try again tomorrow."
         }
     };
     Failure::conflict(ProblemCode::OverLimit, message)

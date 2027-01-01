@@ -5,6 +5,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use escrow_proof::{Proof, Salt};
 use rstest::rstest;
 use tempfile::TempDir;
 
@@ -76,6 +77,35 @@ fn a_sealed_file_checks_out(#[case] content: Vec<u8>) {
         &content,
     );
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+}
+
+#[test]
+fn a_key_phrase_does_as_well_as_a_key_file() {
+    let (dir, proof) = sealed(b"hello");
+    let salt: Salt = salt(&dir).parse().unwrap();
+    let phrase = salt.expose_phrase();
+    let link = format!(
+        "https://escrow.example.com/s/{}/{}",
+        proof.parse::<Proof>().unwrap().words(),
+        &proof[3..]
+    );
+    let check = |phrase: &str| {
+        let args = ["verify", &link, "original", "--key-phrase", phrase];
+        escrow(dir.path(), &args, b"")
+    };
+    let output = check(&phrase);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let output = check(&Salt::generate().unwrap().expose_phrase());
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+
+    let short = phrase.rsplit_once(' ').unwrap().0;
+    let output = check(short);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("24 words"), "{}", stderr(&output));
+    assert!(!stderr(&output).contains(short));
+
+    let both = ["verify", &link, "original", "-k", KEY, "--key-phrase", "x"];
+    assert_eq!(escrow(dir.path(), &both, b"").status.code(), Some(2));
 }
 
 #[test]

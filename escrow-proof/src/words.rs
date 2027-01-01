@@ -85,11 +85,7 @@ impl FromStr for Words {
     /// separator, and with small spelling mistakes put right where only one
     /// word could have been meant.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let typed: Vec<String> = s
-            .split(|c: char| matches!(c, '-' | '_' | '.' | ',') || c.is_whitespace())
-            .filter(|word| !word.is_empty())
-            .map(str::to_lowercase)
-            .collect();
+        let typed: Vec<String> = split(s).collect();
 
         if typed.len() != Self::COUNT {
             return Err(WordsError::WrongCount(typed.len()));
@@ -103,8 +99,15 @@ impl FromStr for Words {
     }
 }
 
+/// Splits what someone typed at any common separator.
+pub(crate) fn split(s: &str) -> impl Iterator<Item = String> {
+    s.split(|c: char| matches!(c, '-' | '_' | '.' | ',') || c.is_whitespace())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+}
+
 /// Finds the listed word someone meant.
-fn recognise(typed: &str) -> Result<usize, WordsError> {
+pub(crate) fn recognise(typed: &str) -> Result<usize, WordsError> {
     if let Ok(index) = WORDS.binary_search(&typed) {
         return Ok(index);
     }

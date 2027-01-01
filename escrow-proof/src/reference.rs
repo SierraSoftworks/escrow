@@ -42,6 +42,20 @@ impl Reference {
         }
     }
 
+    /// Whether a link is to a seal that no server keeps a record of.
+    ///
+    /// Anything a server says about the same proof is then about somebody else's seal: two people who
+    /// seal the same thing without a salt get the same proof.
+    pub fn is_standalone(link: &str) -> bool {
+        let path = link.trim().split(['?', '#']).next().unwrap_or_default();
+        let mut segments = path.trim_end_matches('/').rsplit('/');
+        segments
+            .next()
+            .is_some_and(|last| last.parse::<Proof>().is_ok())
+            && segments.next().is_some()
+            && segments.next() == Some(STANDALONE)
+    }
+
     /// The six words this refers to.
     pub fn words(&self) -> Words {
         match self {
@@ -50,6 +64,9 @@ impl Reference {
         }
     }
 }
+
+/// What comes before the words in a link to a seal that has no record. Others have `p`.
+const STANDALONE: &str = "s";
 
 /// Whether to complain about a damaged proof rather than about missing words.
 fn looks_like_a_proof(s: &str) -> bool {
@@ -115,6 +132,20 @@ mod tests {
             Reference::parse(&format!("https://escrow.example.com/p/{other}/{HEX}")),
             Err(ReferenceError::Inconsistent)
         );
+    }
+
+    #[rstest]
+    #[case(format!("https://escrow.example.com/s/{WORDS}/{HEX}"), true)]
+    #[case(format!(" /s/{WORDS}/{HEX}/?from=chat "), true)]
+    #[case(format!("https://escrow.example.com/p/{WORDS}/{HEX}"), false)]
+    #[case(format!("https://escrow.example.com/s/{WORDS}"), false)]
+    #[case(HEX.to_string(), false)]
+    #[case(String::new(), false)]
+    fn links_say_whether_to_look_for_a_record(#[case] link: String, #[case] expected: bool) {
+        assert_eq!(Reference::is_standalone(&link), expected);
+        if expected {
+            assert_eq!(Reference::parse(&link), Ok(Reference::Proof(proof())));
+        }
     }
 
     #[test]
