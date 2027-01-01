@@ -7,12 +7,13 @@ use yewi::prelude::*;
 
 use crate::api::{self, problem};
 use crate::app::{Route, use_session};
-use crate::browser::{date, date_time, describe_size, exact_time};
+use crate::browser::{calendar_day, date, date_time, describe_size, exact_time};
 use crate::components::{
-    Load, NotFound, Notice, Page, Seal, SealSize, Shared, Technical, Width, message, muted,
-    save_key_file, short_link, six_words, subheading, use_load,
+    Load, NotFound, Notice, Page, Seal, SealSize, Shared, Technical, Width, link_to, message,
+    muted, save_key_file, six_words, small, subheading, use_load,
 };
 use crate::contents::{ContentsView, use_contents};
+use crate::keep::{Keep, KeepInput};
 use crate::original::{Draft, OriginalInput};
 use crate::pages::check::read_key_file;
 use crate::pages::home::state_pill;
@@ -279,13 +280,14 @@ fn Detail(props: &DetailProps) -> Html {
             save_key_file(proof, &salt, name.clone());
         })
     });
-    let open_seal = NavTarget::route(Route::Permalink {
+    let open_seal = NavTarget::route(Route::FullPermalink {
         words: words.to_string(),
+        proof: proof.to_hex().to_string(),
     });
 
     let share = |variant: ButtonVariant| {
         html! {
-            <CopyButton size={Size::Large} {variant} value={if sealed { message(words) } else { short_link(words) }}>{ if sealed { "Copy message" } else { "Copy link" } }</CopyButton>
+            <CopyButton size={Size::Large} {variant} value={if sealed { message(&link_to(&proof)) } else { link_to(&proof) }}>{ if sealed { "Copy message" } else { "Copy link" } }</CopyButton>
         }
     };
     // Nothing here should promise that people can see something that no longer matches.
@@ -332,6 +334,11 @@ fn Detail(props: &DetailProps) -> Html {
     };
     let ended = matches!(escrow.state, State::Withdrawn | State::Erased);
 
+    let link_says = |what: &str| match escrow.expires_at {
+        Some(at) => format!("Until {}, your link will say that {what}.", date(at)),
+        None => format!("Your link will say that {what}."),
+    };
+
     html! {
         <Page title={escrow.label.clone()} width={Width::Form}>
             <Breadcrumbs separator={BreadcrumbSeparator::Chevron}>
@@ -364,6 +371,7 @@ fn Detail(props: &DetailProps) -> Html {
                     </Timeline>
                 </Card>
             }
+            <KeptUntil own={props.own.clone()} on_change={props.on_change.clone()} />
             <div class="between">
                 <Cluster gap={Space::Xs}>
                     <Button variant={ButtonVariant::Subtle} icon={icons::EYE} href={open_seal}>{ "See what others see" }</Button>
@@ -377,7 +385,7 @@ fn Detail(props: &DetailProps) -> Html {
                     <Button variant={ButtonVariant::Subtle} icon={icons::TRASH_2} on_click={ask(Asking::Erase)}>{ if has_original { "Delete the original…" } else { "Delete the key…" } }</Button>
                 }
             </div>
-            <Technical {proof} link=true salt={opening.map(|opening| AttrValue::from(opening.salt.expose_hex().to_string()))}>
+            <Technical {proof} link={AttrValue::from(link_to(&proof))} salt={opening.map(|opening| AttrValue::from(opening.salt.expose_hex().to_string()))}>
                 <DescriptionItem term="Sealed at">{ exact_time(escrow.created_at) }</DescriptionItem>
             </Technical>
 
@@ -420,18 +428,109 @@ fn Detail(props: &DetailProps) -> Html {
             <ConfirmDialog open={*asking == Some(Asking::Withdraw)} title="Withdraw this seal?" danger=true
                 confirm_label="Withdraw" busy={*busy} error={(*failed).clone()}
                 on_confirm={confirm.clone()} on_cancel={cancel.clone()}>
-                <Text tag={TextTag::P}>{ if has_original {
-                    "Escrow deletes the original, so this seal can never be opened. Your link will say that you withdrew it. This can't be undone."
+                <Text tag={TextTag::P}>{ format!("{} {} This can't be undone.", if has_original {
+                    "Escrow deletes the original, so this seal can never be opened."
                 } else {
-                    "You'll never be able to open this seal. Your link will say that you withdrew it. This can't be undone."
-                } }</Text>
+                    "You'll never be able to open this seal."
+                }, link_says("you withdrew it")) }</Text>
             </ConfirmDialog>
             <ConfirmDialog open={*asking == Some(Asking::Erase)} title={if has_original { "Delete the original?" } else { "Delete the key?" }} danger=true
                 confirm_label={if has_original { "Delete the original" } else { "Delete the key" }} busy={*busy} error={(*failed).clone()}
                 on_confirm={confirm} on_cancel={cancel}>
-                <Text tag={TextTag::P}>{ "People won't be able to see it here any more, but some may have kept a copy. Your link will say that it was opened and then deleted. This can't be undone." }</Text>
+                <Text tag={TextTag::P}>{ format!("People won't be able to see it here any more, but some may have kept a copy. {} This can't be undone.", link_says("it was opened and then deleted")) }</Text>
             </ConfirmDialog>
         </Page>
+    }
+}
+
+/// How long Escrow keeps the seal, and where its author changes that.
+#[component]
+fn KeptUntil(props: &DetailProps) -> Html {
+    let session = use_session();
+    let info = session.info;
+    let escrow = &props.own.escrow;
+    let changing = use_state(|| false);
+    // As it is now, so that saving without touching it changes nothing.
+    let current = (escrow.expires_at)
+        .map(|at| Keep::Until(calendar_day(at).into()))
+        .filter(|keep| keep.expires_at(&info).is_some())
+        .unwrap_or(Keep::Days(info.default_keep_days()));
+    let keep = use_state(|| current.clone());
+    let busy = use_state(|| false);
+    let failed = use_state(|| None::<AttrValue>);
+    let chosen = keep.expires_at(&info);
+
+    let start = {
+        let (changing, failed, keep) = (changing.clone(), failed.clone(), keep.clone());
+        move |_: MouseEvent| {
+            failed.set(None);
+            keep.set(current.clone());
+            changing.set(true);
+        }
+    };
+    let cancel = {
+        let changing = changing.clone();
+        move |()| changing.set(false)
+    };
+    let save = {
+        let (changing, busy, failed) = (changing.clone(), busy.clone(), failed.clone());
+        let (keep, info) = (keep.clone(), info.clone());
+        let (on_change, set_me) = (props.on_change.clone(), session.set_me);
+        let proof = escrow.proof;
+        move |()| {
+            let Some(until) = keep.expires_at(&info) else {
+                return;
+            };
+            let (changing, busy, failed) = (changing.clone(), busy.clone(), failed.clone());
+            let (on_change, set_me) = (on_change.clone(), set_me.clone());
+            busy.set(true);
+            failed.set(None);
+            spawn_local(async move {
+                let result = match api::set_expiry(proof, until).await {
+                    Ok(escrow) => own(escrow).await,
+                    Err(err) => Err(err),
+                };
+                busy.set(false);
+                match result {
+                    Ok(own) => {
+                        changing.set(false);
+                        on_change.emit(Shared::new(own));
+                    }
+                    Err(err) if err.code == ProblemCode::SignInRequired => set_me.emit(None),
+                    Err(err) => failed.set(Some(err.message.into())),
+                }
+            });
+        }
+    };
+
+    let keeps = props.own.opening.is_some();
+    let after = if escrow.guessable {
+        "Your link still works after that, for anyone who has the original."
+    } else if keeps {
+        "Your link still works after that, for anyone who has the original and the key file. Save them now if that matters to you."
+    } else {
+        "Your link still works after that, for anyone who has the original and the key file."
+    };
+    html! {
+        <Card class="roomy"><div class="between">
+            <div class="stacked until">
+                { subheading(match escrow.expires_at {
+                    Some(at) => format!("Kept until {}", date(at)),
+                    None => "Kept until you choose a day".into(),
+                }) }
+                if escrow.expires_at.is_some() {
+                    { small(format!("Then Escrow deletes everything it has about this seal. {after}")) }
+                } else {
+                    { small("This seal is from before there was a time limit, so Escrow won't delete it by itself.") }
+                }
+            </div>
+            <Button icon={icons::CALENDAR_CLOCK} on_click={start}>{ "Change…" }</Button>
+            <ConfirmDialog open={*changing} title="How long should Escrow keep this?" confirm_label="Save"
+                busy={*busy} disabled={chosen.is_none()} error={(*failed).clone()} on_confirm={save} on_cancel={cancel}>
+                <KeepInput info={info.clone()} keep={(*keep).clone()} on_change={let keep = keep.clone(); move |next| keep.set(next)}
+                    hint="You can change it again at any time before then." />
+            </ConfirmDialog>
+        </div></Card>
     }
 }
 

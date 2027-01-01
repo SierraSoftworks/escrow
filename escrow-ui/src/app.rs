@@ -14,10 +14,11 @@ use crate::pages::account::Account;
 use crate::pages::check::Check;
 use crate::pages::home::Home;
 use crate::pages::join::Join;
-use crate::pages::new::{New, Sealed, SealedPage};
-use crate::pages::permalink::Permalink;
+use crate::pages::new::New;
+use crate::pages::permalink::{Permalink, Standalone};
 use crate::pages::returned::Returned;
 use crate::pages::seal::SealDetail;
+use crate::pages::sealed::{Sealed, SealedPage};
 use crate::pages::sign_in::{SignIn, SignInPage};
 
 #[derive(Debug, Clone, PartialEq, Routable)]
@@ -34,6 +35,9 @@ pub enum Route {
     Permalink { words: String },
     #[at("/p/:words/:proof")]
     FullPermalink { words: String, proof: String },
+    /// A seal that no server has a record of, so the link says everything there is to say.
+    #[at("/s/:words/:proof")]
+    Standalone { words: String, proof: String },
     #[at("/check")]
     Check,
     #[at("/sign-in")]
@@ -158,7 +162,7 @@ fn Frame() -> Html {
 fn page(route: Route) -> Html {
     match route {
         Route::Home => html! { <Home /> },
-        Route::New => html! { <Private unless_open=true><New /></Private> },
+        Route::New => html! { <Private unless_set_up=true><New /></Private> },
         Route::Sealed => html! { <SealedPage /> },
         Route::Seal { words } => {
             html! { <Private><SealDetail key={words.clone()} words={words.clone()} /></Private> }
@@ -168,6 +172,9 @@ fn page(route: Route) -> Html {
         }
         Route::FullPermalink { words, proof } => {
             html! { <Permalink key={format!("{words}/{proof}")} words={words.clone()} proof={proof.clone()} /> }
+        }
+        Route::Standalone { words, proof } => {
+            html! { <Standalone key={format!("{words}/{proof}")} link={format!("/s/{words}/{proof}")} /> }
         }
         Route::Check => html! { <Check /> },
         Route::SignIn => html! { <SignInPage /> },
@@ -181,9 +188,9 @@ fn page(route: Route) -> Html {
 
 #[derive(Properties, PartialEq)]
 struct PrivateProps {
-    /// Lets everybody in if the server takes seals from people without an account.
+    /// Lets everybody in, once the server has its first account.
     #[prop_or_default]
-    unless_open: bool,
+    unless_set_up: bool,
     children: Html,
 }
 
@@ -191,7 +198,7 @@ struct PrivateProps {
 #[component]
 fn Private(props: &PrivateProps) -> Html {
     let Session { info, me, .. } = use_session();
-    let open = props.unless_open && info.anonymous_seals && !info.setup_required;
+    let open = props.unless_set_up && !info.setup_required;
     // The page stays as it is when they sign in on it, so they don't lose what they wrote.
     if me.is_some() || open {
         props.children.clone()

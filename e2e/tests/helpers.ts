@@ -55,7 +55,7 @@ export async function read(download: Download): Promise<Buffer> {
   return fs.readFile(await download.path());
 }
 
-/** Types into "Seal something" and seals it, giving back the short link. */
+/** Types into "Seal something" and seals it with Escrow, giving back the link to share. */
 export async function seal(
   page: Page,
   {
@@ -64,38 +64,47 @@ export async function seal(
     file,
     mine,
     guessable,
-  }: { title: string; text?: string; file?: string; mine?: boolean | "with Escrow's key"; guessable?: boolean },
+  }: { title: string; text?: string; file?: string; mine?: boolean; guessable?: boolean },
 ): Promise<string> {
   await page.getByRole("link", { name: "New seal" }).click();
   if (file) {
     await page.getByRole("radio", { name: "Choose a file" }).check({ force: true });
     await page.locator("input[type=file]").setInputFiles(file);
   } else {
-    await page.getByLabel("Your text").fill(text ?? "");
+    await write(page, text ?? "");
   }
   await page.getByLabel("Title").fill(title);
-  if (guessable) await allowGuessing(page);
-  if (mine) {
-    await page.getByRole("button", { name: /^Escrow keeps the original/ }).click();
-    const choice =
-      mine === "with Escrow's key"
-        ? "I'll keep it, and Escrow keeps the key"
-        : guessable
-          ? "I'll keep it myself"
-          : "I'll keep it and the key";
-    await page.getByRole("radio", { name: choice }).check({ force: true });
-  }
+  if (guessable) await turn(page, "Prevent guessing", false);
+  if (mine) await turn(page, "Keep the original here too", false);
+  return finish(page);
+}
+
+export async function write(page: Page, text: string): Promise<void> {
+  await page.getByLabel("What do you want to seal?").fill(text);
+}
+
+/** Flips a switch that is the other way at the moment. */
+export async function turn(page: Page, name: string, on: boolean): Promise<void> {
+  const choice = page.getByRole("switch", { name });
+  await expect(choice).toBeChecked({ checked: !on });
+  await choice.setChecked(on, { force: true });
+}
+
+/** Seals what is on the page, giving back the link to share. */
+export async function finish(page: Page): Promise<string> {
   await expect(page.locator(".words")).toBeVisible();
   await page.getByRole("button", { name: "Seal it" }).click();
   await expect(page.getByRole("heading", { name: "It's sealed" })).toBeVisible();
   return (await page.locator(".message b").innerText()).trim();
 }
 
-export async function allowGuessing(page: Page): Promise<void> {
-  await page.getByRole("button", { name: /^Guessing is prevented/ }).click();
-  const prevent = page.getByRole("switch", { name: /Prevent guessing/ });
-  await expect(prevent).toBeChecked();
-  await prevent.uncheck({ force: true });
+/** The author's own page for the seal that `link` is about. */
+export function ownPage(link: string): string {
+  return `/seals/${wordsIn(link)}`;
+}
+
+export function wordsIn(link: string): string {
+  return new URL(link).pathname.split("/")[2];
 }
 
 export async function openSeal(page: Page): Promise<void> {

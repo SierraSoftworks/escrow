@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { addPasskeyDevice, setupToken, signOut, visitor, watch } from "./helpers";
+import { addPasskeyDevice, setupToken, signOut, visitor, watch, write } from "./helpers";
 
 test.use({ baseURL: process.env.ESCROW_E2E_SSO_URL });
 test.describe.configure({ mode: "serial" });
@@ -16,7 +16,7 @@ test("a passkey account can be linked to single sign-on", async ({ page }) => {
   await page.goto("/");
   await page.getByLabel("Setup code").fill(await setupToken(process.env.ESCROW_E2E_SSO_DIR));
   await page.getByRole("button", { name: "Create my account" }).click();
-  await expect(page.getByText("You haven't sealed anything yet")).toBeVisible();
+  await expect(page.getByText("Nothing sealed at the moment")).toBeVisible();
 
   await page.getByRole("button", { name: "Account menu" }).click();
   await page.getByRole("menuitem", { name: "Your account" }).click();
@@ -56,7 +56,7 @@ test("a single sign-on account can gain a passkey", async ({ browser, baseURL })
   await expect(page.getByRole("alert")).toContainText("No account here uses");
   await page.getByRole("button", { name: "Create my account with Example" }).click();
   await be(page, "Grace");
-  await expect(page.getByText("You haven't sealed anything yet")).toBeVisible();
+  await expect(page.getByText("Nothing sealed at the moment")).toBeVisible();
 
   await page.goto(`${baseURL}/account`);
   await expect(page.getByText("You can only sign in with Example")).toBeVisible();
@@ -77,8 +77,8 @@ test("a single sign-on account can gain a passkey", async ({ browser, baseURL })
 test("signing in in another tab keeps what was being sealed", async ({ browser, baseURL }) => {
   const page = await visitor(browser);
   await page.goto(`${baseURL}/new`);
-  await page.getByLabel("Your text").fill("Still here");
-  await page.getByRole("button", { name: /^You keep the original and the key/ }).click();
+  await write(page, "Still here");
+  await page.getByRole("radio", { name: "Escrow will" }).check({ force: true });
   const [tab] = await Promise.all([
     page.context().waitForEvent("page"),
     page.getByRole("link", { name: /Use Example in a new tab/ }).click(),
@@ -88,10 +88,9 @@ test("signing in in another tab keeps what was being sealed", async ({ browser, 
   await expect(tab.getByRole("button", { name: "Account menu" })).toBeVisible();
   await tab.close();
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  // They may still want to keep it themselves, so nothing is chosen for them.
-  await expect(page.getByRole("radio", { name: /Escrow keeps it safe/ })).toBeEnabled();
-  await expect(page.getByRole("radio", { name: "I'll keep it and the key" })).toBeChecked();
-  await expect(page.getByLabel("Your text")).toHaveValue("Still here");
+  await expect(page.getByLabel("Title")).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Escrow will" })).toBeChecked();
+  await expect(page.getByLabel("What do you want to seal?")).toHaveValue("Still here");
 });
 
 test("an invite can be used with single sign-on", async ({ browser, baseURL }) => {
@@ -99,7 +98,7 @@ test("an invite can be used with single sign-on", async ({ browser, baseURL }) =
   await page.goto(`${baseURL}/sign-in`);
   await page.getByRole("button", { name: "Use Example" }).click();
   await be(page, "Ada");
-  await expect(page.getByText("You haven't sealed anything yet")).toBeVisible();
+  await expect(page.getByText("Nothing sealed at the moment")).toBeVisible();
   await page.goto(`${baseURL}/account`);
   await page.getByRole("button", { name: "Make an invite" }).click();
   const link = await page.getByLabel("Invite link").inputValue();
@@ -112,7 +111,7 @@ test("an invite can be used with single sign-on", async ({ browser, baseURL }) =
   await guest.getByRole("button", { name: "Go back" }).click();
   await guest.getByRole("button", { name: "Create it with Example" }).click();
   await be(guest, "Grace");
-  await expect(guest.getByText("You haven't sealed anything yet")).toBeVisible();
+  await expect(guest.getByText("Nothing sealed at the moment")).toBeVisible();
   expect(new URL(guest.url()).hash).toBe("");
   await page.reload();
   await expect(page.getByText("Used", { exact: true })).toBeVisible();

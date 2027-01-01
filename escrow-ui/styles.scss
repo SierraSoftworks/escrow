@@ -430,15 +430,70 @@ $page: 1040px;
 
 // ---- Making a seal ------------------------------------------------------------------------------
 
-.choices {
+.options {
+  display: grid;
+  gap: 18px;
+  padding-block-start: 20px;
+  border-block-start: 1px solid var(--yi-line);
+}
+
+.option {
+  display: grid;
+  gap: 10px;
+
+  // Lines up with the text beside the switch.
+  &__more {
+    margin-inline-start: 34px;
+  }
+}
+
+.later {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: var(--yi-accent-soft);
+  line-height: 1.5;
+
+  > .yi-icon {
+    --yi-icon-size: 20px;
+    flex: none;
+    margin-block-start: 1px;
+    color: var(--yi-accent-text);
+  }
+
+  p {
+    margin: 0;
+  }
+}
+
+// A key phrase, in columns that are read downwards.
+.phrase {
+  columns: 4 100px;
+  column-gap: 12px;
+  margin: 0;
+  padding: 14px 12px 14px 40px;
   border: 1px solid var(--yi-line);
   border-radius: 8px;
+  background: var(--yi-surface);
+  line-height: 1.9;
+
+  li {
+    break-inside: avoid;
+    font-weight: 600;
+
+    &::marker {
+      color: var(--yi-fg-muted);
+      font-weight: 400;
+      font-variant-numeric: tabular-nums;
+    }
+  }
 }
 
 .sign-in-here {
   display: grid;
   gap: 12px;
-  margin-block-start: 12px;
   padding: 16px;
   border-radius: 8px;
   background: var(--yi-tone-1);
@@ -446,52 +501,6 @@ $page: 1040px;
 
   p {
     margin: 0;
-  }
-}
-
-.choice {
-  & + & {
-    border-block-start: 1px solid var(--yi-line);
-  }
-
-  &__line {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    inline-size: 100%;
-    padding: 14px 16px;
-    border: 0;
-    border-radius: 8px;
-    background: none;
-    color: inherit;
-    font: inherit;
-    text-align: start;
-    cursor: pointer;
-
-    &:focus-visible {
-      outline: 2px solid var(--yi-accent);
-      outline-offset: -2px;
-    }
-
-    > .yi-icon {
-      flex: none;
-      inline-size: 22px;
-      block-size: 22px;
-      color: var(--yi-accent-text);
-    }
-
-    b {
-      font-weight: 600;
-    }
-  }
-
-  &__change {
-    color: var(--yi-accent-text);
-    font-weight: 500;
-  }
-
-  &__more {
-    padding: 0 16px 16px;
   }
 }
 
@@ -547,6 +556,11 @@ $page: 1040px;
   > :first-child {
     flex: none;
   }
+}
+
+// The words beside a button that changes what they say.
+.until {
+  flex: 1 1 320px;
 }
 
 .story {
@@ -792,7 +806,11 @@ $page: 1040px;
   }
 
   .qr {
-    align-items: flex-start;
+    flex-wrap: wrap;
+
+    > :last-child {
+      flex: 1 1 180px;
+    }
   }
 
   .chosen {
