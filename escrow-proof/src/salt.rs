@@ -8,7 +8,8 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 /// A salt is always exactly 32 random bytes. HMAC pads short keys with zeros and
 /// hashes long ones, so accepting other lengths would let two different salts
 /// produce the same proof and break the promise that content cannot be swapped.
-/// For the same reason there is no way to build one from a passphrase.
+/// For the same reason there is no way to build one from a passphrase that somebody made up. A key
+/// phrase is only another way to write the same 32 bytes.
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct Salt([u8; Self::LEN]);
 
