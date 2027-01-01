@@ -6,7 +6,7 @@ target = "index.html"
 dist = "dist"
 
 [watch]
-watch = ["src", "styles.scss", "index.html", "logo.svg"]
+watch = ["src", "styles.scss", "_explain.scss", "_welcome.scss", "index.html", "logo.svg"]
 
 # `build.rs` writes the fonts, which is after Trunk looks for assets, so they are copied at the end.
 [[hooks]]
