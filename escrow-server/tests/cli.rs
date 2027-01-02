@@ -61,7 +61,9 @@ fn a_sealed_file_checks_out(#[case] content: Vec<u8>) {
     let (dir, proof) = sealed(&content);
 
     let link = format!("https://escrow.example.com/p/{}", &proof[3..]);
-    for reference in [&proof, &link] {
+    let short = proof.parse::<Proof>().unwrap().to_base64url();
+    let short = format!("https://escrow.example.com/s/{short}");
+    for reference in [&proof, &link, &short] {
         let output = escrow(
             dir.path(),
             &["verify", reference, "original", "-k", KEY],

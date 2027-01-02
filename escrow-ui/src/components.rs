@@ -191,9 +191,9 @@ pub fn link_to(proof: &Proof) -> String {
 }
 
 /// The link to a seal that has no record. Nobody looks for one, because it would be about somebody
-/// else who sealed the same thing.
+/// else who sealed the same thing. That leaves nothing for the words to do, so it is short.
 pub fn standalone_link_to(proof: &Proof) -> String {
-    format!("{}/s/{}/{}", origin(), proof.words(), proof.to_hex())
+    format!("{}/s/{}", origin(), proof.to_base64url())
 }
 
 /// Where to compare something with the seal that `link` is about.
@@ -423,6 +423,12 @@ pub fn Lost(props: &LostProps) -> Html {
             match Reference::parse(&typed) {
                 Ok(reference) if tried == Some(reference.words()) => {
                     problem.set("There's no seal with these words. Check each one.".into());
+                }
+                // Looking for a record of this one could find somebody else's seal.
+                Ok(Reference::Proof(proof)) if Reference::is_standalone(&typed) => {
+                    navigator.push(&Route::Standalone {
+                        proof: proof.to_base64url(),
+                    });
                 }
                 Ok(Reference::Proof(proof)) => navigator.push(&Route::FullPermalink {
                     words: proof.words().to_string(),

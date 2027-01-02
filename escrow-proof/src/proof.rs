@@ -1,6 +1,8 @@
 use core::fmt;
 use core::str::FromStr;
 
+use base64::Engine;
+use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use sha2::Sha256;
@@ -31,6 +33,20 @@ impl Proof {
     /// The 64 digits without the `v1-` prefix, as they appear in a full link.
     pub fn to_hex(&self) -> String {
         hex::encode(self.0)
+    }
+
+    /// The 43 characters of base64url that stand for this proof in a link that has to be short.
+    ///
+    /// The last is never `-` or `_`, which some apps leave off the end of a link.
+    pub fn to_base64url(&self) -> String {
+        BASE64_URL_SAFE_NO_PAD.encode(self.0)
+    }
+
+    /// Reads what [`Self::to_base64url`] gives. Unlike the other forms, its case matters.
+    pub fn from_base64url(s: &str) -> Result<Self, ProofError> {
+        let bytes = BASE64_URL_SAFE_NO_PAD.decode(s).ok();
+        let bytes = bytes.and_then(|bytes| bytes.try_into().ok());
+        bytes.map(Self).ok_or(ProofError::Malformed)
     }
 
     /// The six words people use to recognise and look up this proof.
@@ -202,12 +218,25 @@ mod tests {
         assert_eq!(err, Err(ProofError::UnsupportedVersion("v2".into())));
     }
 
+    #[rstest]
+    #[case("")]
+    #[case("NhQD0OaTx_ryrXQ4Zebx-r9j4gJbI5ilrC6exyfSWDx")]
+    #[case("NhQD0OaTx_ryrXQ4Zebx-r9j4gJbI5ilrC6exyfSWD")]
+    #[case("NhQD0OaTx/ryrXQ4Zebx+r9j4gJbI5ilrC6exyfSWDw")]
+    #[case("NhQD0OaTx_ryrXQ4Zebx-r9j4gJbI5ilrC6exyfSWDw=")]
+    fn each_proof_has_only_one_base64url_form(#[case] input: &str) {
+        assert_eq!(Proof::from_base64url(input), Err(ProofError::Malformed));
+    }
+
     proptest! {
         #[test]
         fn text_and_json_round_trip(bytes: [u8; 32]) {
             let proof = Proof::from_bytes(bytes);
             prop_assert_eq!(proof.to_string().parse(), Ok(proof));
             prop_assert_eq!(proof.to_hex().to_uppercase().parse(), Ok(proof));
+            let short = proof.to_base64url();
+            prop_assert!(short.len() == 43 && !short.ends_with(['-', '_']), "{}", short);
+            prop_assert_eq!(Proof::from_base64url(&short), Ok(proof));
             let json = serde_json::to_string(&proof).unwrap();
             prop_assert_eq!(serde_json::from_str::<Proof>(&json).unwrap(), proof);
         }

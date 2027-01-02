@@ -74,7 +74,9 @@ test("something can be sealed without an account, and without telling anybody", 
   page.on("request", (request) => sent.push(request.url()));
   const link = await finish(page);
   expect(sent.filter((url) => url.includes("/api/"))).toEqual([]);
-  expect(link).toMatch(/\/s\/[a-z]+(-[a-z]+){5}\/[0-9a-f]{64}$/);
+  expect(link).toMatch(/\/s\/[\w-]{43}$/);
+  const words = (await page.locator(".words").first().innerText()).trim().split(/\s+/).join("-");
+  const older = `/${words}/${Buffer.from(link.split("/s/")[1], "base64url").toString("hex")}`;
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   // There is no key, so nothing stops them leaving.
   await expect(page.getByText("save your key")).toHaveCount(0);
@@ -99,8 +101,20 @@ test("something can be sealed without an account, and without telling anybody", 
   // A record here would be about somebody else who sealed the same thing, so nobody asks for one.
   expect(asked.filter((url) => url.includes("/api/v1/escrows"))).toEqual([]);
 
-  // The same link still works if it is from a seal that Escrow has since forgotten.
-  await reader.goto(link.replace("/s/", "/p/"));
+  // Links had the words in them at first, and nobody looks those up either.
+  await reader.goto(`/s${older}`);
+  await expect(reader.getByText("Whoever sealed it looks after it themselves.")).toBeVisible();
+  expect(asked.filter((url) => url.includes("/api/v1/escrows"))).toEqual([]);
+  await reader.goto(link.slice(0, -1));
+  await expect(reader.getByText("This link is damaged")).toBeVisible();
+  // What they have may only be missing its end, so the whole one can go here.
+  await reader.getByLabel("Six words").fill(link);
+  await reader.getByRole("button", { name: "Find it" }).click();
+  await expect(reader).toHaveURL(link);
+  await expect(reader.getByText("Waiting for the original")).toBeVisible();
+
+  // The same proof still works if it is from a seal that Escrow has since forgotten.
+  await reader.goto(`/p${older}`);
   await expect(reader.getByText("Escrow has no record of it. If it had one")).toBeVisible();
   await reader.getByRole("link", { name: "I've been sent the original" }).click();
   // Escrow could have had the only key, so nothing can be called false.
@@ -110,7 +124,7 @@ test("something can be sealed without an account, and without telling anybody", 
   await reader.getByLabel("What they gave you").fill(text);
   await expect(reader.getByText("Yes, it's the same")).toBeVisible();
   // The words alone are less than certain, and there is nothing to find by them.
-  await reader.getByLabel("The link or six words you were sent").fill(wordsIn(link));
+  await reader.getByLabel("The link or six words you were sent").fill(words);
   await expect(reader.getByText("The six words match")).toBeVisible();
   await reader.getByLabel("What they gave you").fill("Something else");
   await expect(reader.getByText("We can't find that seal")).toBeVisible();
@@ -150,7 +164,7 @@ test("without an account, preventing guesses means looking after a key", async (
   ]);
   const key = await download.path();
   const { salt } = JSON.parse((await read(download)).toString());
-  const hmac = createHmac("sha256", Buffer.from(salt, "hex")).update("Merlot").digest("hex");
+  const hmac = createHmac("sha256", Buffer.from(salt, "hex")).update("Merlot").digest("base64url");
   expect(link.endsWith(`/${hmac}`)).toBe(true);
   await page.getByRole("button", { name: "I've saved it" }).click();
   await expect(page.getByRole("heading", { name: "Your key", exact: true })).toBeVisible();

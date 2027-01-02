@@ -68,7 +68,9 @@ pub fn Permalink(props: &PermalinkProps) -> Html {
                 <Lost {tried} title="We can't find that seal" icon={icons::SEARCH_X}
                     text={html! { { "Check the six words. Escrow doesn't have a record of every seal, and deletes old ones, but the whole link always works. Ask for that if you can." } }} />
             },
-            Load::Failed(problem) if problem.code == ProblemCode::BadRequest => damaged(),
+            Load::Failed(problem) if problem.code == ProblemCode::BadRequest => damaged(
+                "Part of it has been changed or cut off. Ask for it again, or type the six words.",
+            ),
             Load::Failed(problem) => html! {
                 <Page title="Problem">
                     <ErrorState title="We can't show this seal" on_retry={found.reload.clone()}>{ problem.message.clone() }</ErrorState>
@@ -222,10 +224,9 @@ fn afterwards(escrow: &Escrow) -> &'static str {
 const OTHERS: &str =
     "Someone can seal several answers and show you only the right one. Ask if there are others.";
 
-fn damaged() -> Html {
+fn damaged(text: &'static str) -> Html {
     html! {
-        <Lost title="This link is damaged" icon={icons::UNLINK} tone={Tone::Warn}
-            text={html! { { "Part of it has been changed or cut off. Ask for it again, or type the six words." } }} />
+        <Lost title="This link is damaged" icon={icons::UNLINK} tone={Tone::Warn} text={html! { { text } }} />
     }
 }
 
@@ -240,7 +241,8 @@ pub struct StandaloneProps {
 pub fn Standalone(props: &StandaloneProps) -> Html {
     match Reference::parse(&props.link) {
         Ok(Reference::Proof(proof)) => html! { <Unrecorded {proof} /> },
-        _ => damaged(),
+        // There is no record to find by its words.
+        _ => damaged("Part of it has been changed or cut off. Ask for it again."),
     }
 }
 

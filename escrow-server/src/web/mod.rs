@@ -272,6 +272,8 @@ fn routes(config: &mut web::ServiceConfig, app: web::Data<App>) {
                 .route("/robots.txt", web::get().to(ui::robots))
                 .route("/p/{words}", web::get().to(preview::page))
                 .route("/p/{words}/{proof}", web::get().to(preview::page))
+                .route("/s/{proof}", web::get().to(preview::page))
+                // Links were longer at first, and people still have them.
                 .route("/s/{words}/{proof}", web::get().to(preview::page))
                 .route("/preview/{name}.png", web::get().to(preview::picture))
                 .default_service(web::get().to(ui::serve)),

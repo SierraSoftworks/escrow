@@ -46,7 +46,7 @@ impl Sealed {
     /// Puts that in the address, after a `#` so that the browser never sends it to a server.
     /// Otherwise a reload would lose the only copy of the link.
     fn put_in_address(&self) {
-        let address = format!("#{}/{}", self.proof.words(), self.proof.to_hex());
+        let address = format!("#{}", self.proof.to_base64url());
         if let Ok(history) = window().history() {
             let state = history.state().unwrap_or_default();
             let _ = history.replace_state_with_url(&state, "", Some(&address));

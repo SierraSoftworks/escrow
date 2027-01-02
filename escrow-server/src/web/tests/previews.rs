@@ -51,13 +51,16 @@ async fn a_link_has_a_preview_of_its_seal() {
 
 /// Without a salt, somebody else's seal can have the same proof but their own title and date.
 #[rstest]
-#[case::never_recorded("p", false, false)]
-#[case::expired("p", true, true)]
-#[case::standalone("s", false, false)]
-#[case::standalone_but_somebody_has_a_record("s", true, false)]
+#[case::never_recorded("p/{words}/{hex}", "p/{words}/{hex}", false, false)]
+#[case::expired("p/{words}/{hex}", "p/{words}/{hex}", true, true)]
+#[case::standalone("s/{short}", "s/{short}", false, false)]
+#[case::standalone_but_somebody_has_a_record("s/{short}", "s/{short}", true, false)]
+#[case::older_standalone("s/{words}/{hex}", "s/{short}", false, false)]
+#[case::older_standalone_but_somebody_has_a_record("s/{words}/{hex}", "s/{short}", true, false)]
 #[actix_web::test]
 async fn a_full_link_without_a_record_has_a_preview_from_its_proof(
-    #[case] kind: &str,
+    #[case] link: &str,
+    #[case] address: &str,
     #[case] recorded: bool,
     #[case] expired: bool,
 ) {
@@ -73,12 +76,18 @@ async fn a_full_link_without_a_record_has_a_preview_from_its_proof(
     }
 
     let (words, hex) = (proof.words(), proof.to_hex());
-    let page = get(&site, &format!("/{kind}/{words}/{hex}")).await;
+    let fill = |link: &str| {
+        link.replace("{words}", &words.to_string())
+            .replace("{hex}", &hex)
+            .replace("{short}", &proof.to_base64url())
+    };
+    let (link, address) = (fill(link), fill(address));
+    let page = get(&site, &format!("/{link}")).await;
     let html = page.text();
     for expected in [
         r#""og:title" content="Something sealed""#.to_owned(),
         format!(r#""og:description" content="{}.""#, words.spaced()),
-        format!(r#""og:url" content="https://escrow.example.com/{kind}/{words}/{hex}""#),
+        format!(r#""og:url" content="https://escrow.example.com/{address}""#),
         format!(r#""og:image" content="https://escrow.example.com/preview/{hex}.png""#),
     ] {
         assert!(html.contains(&expected), "{expected}\n{html}");
@@ -107,6 +116,7 @@ async fn a_full_link_is_not_shown_as_another_seal_with_the_same_words() {
 #[case::another_seals_proof("/p/{words}/{other-proof}")]
 #[case::not_words("/p/nonsense")]
 #[case::standalone_without_its_proof("/s/{words}")]
+#[case::standalone_cut_short("/s/{other-short}")]
 #[case::standalone_with_another_proof("/s/{words}/{other-proof}")]
 #[actix_web::test]
 async fn a_link_that_matches_nothing_has_no_preview(#[case] path: &str) {
@@ -117,6 +127,7 @@ async fn a_link_that_matches_nothing_has_no_preview(#[case] path: &str) {
     let path = path
         .replace("{words}", &proof.words().to_string())
         .replace("{other}", &other.words().to_string())
+        .replace("{other-short}", &other.to_base64url()[..42])
         .replace("{other-proof}", &other.to_string());
 
     let page = get(&site, &path).await;
@@ -142,7 +153,7 @@ async fn asking_for_too_many_previews_still_shows_the_page() {
     }
     for path in [
         format!("/p/{}", proof.words()),
-        format!("/s/{}/{}", proof.words(), proof.to_hex()),
+        format!("/s/{}", proof.to_base64url()),
     ] {
         let page = get(&site, &path).await;
         assert_eq!(page.status, StatusCode::OK);

@@ -36,8 +36,11 @@ pub enum Route {
     #[at("/p/:words/:proof")]
     FullPermalink { words: String, proof: String },
     /// A seal that no server has a record of, so the link says everything there is to say.
+    #[at("/s/:proof")]
+    Standalone { proof: String },
+    /// What those links were like at first, which people still have.
     #[at("/s/:words/:proof")]
-    Standalone { words: String, proof: String },
+    OldStandalone { words: String, proof: String },
     #[at("/check")]
     Check,
     #[at("/sign-in")]
@@ -173,7 +176,10 @@ fn page(route: Route) -> Html {
         Route::FullPermalink { words, proof } => {
             html! { <Permalink key={format!("{words}/{proof}")} words={words.clone()} proof={proof.clone()} /> }
         }
-        Route::Standalone { words, proof } => {
+        Route::Standalone { proof } => {
+            html! { <Standalone key={proof.clone()} link={format!("/s/{proof}")} /> }
+        }
+        Route::OldStandalone { words, proof } => {
             html! { <Standalone key={format!("{words}/{proof}")} link={format!("/s/{words}/{proof}")} /> }
         }
         Route::Check => html! { <Check /> },
