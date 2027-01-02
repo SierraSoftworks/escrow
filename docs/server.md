@@ -168,7 +168,7 @@ they already have, which can last 30 days, and doesn't affect their passkeys.
 it was sealed (in UTC) and the address of a picture. They don't say whether it has been opened, because
 apps keep previews and wouldn't notice the change.
 
-A full link with no record, and every `/s/{words}/{proof}` link, has tags made from the proof alone: the
+A full link with no record, and every `/s/{proof}` link, has tags made from the proof alone: the
 title "Something sealed", the words and the picture. An `/s/` link gets those even if there is a record
 with the same proof. A short link with no record has no tags.
 

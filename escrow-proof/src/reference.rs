@@ -23,11 +23,22 @@ impl Reference {
         let path = input.split(['?', '#']).next().unwrap_or_default();
         let mut segments = path.trim_end_matches('/').rsplit('/');
         let last = segments.next().unwrap_or_default().trim();
+        let before = segments.next();
 
-        match last.parse::<Proof>() {
+        // Six words can have the same length and letters as a proof, so they are tried first.
+        let words = last.parse::<Words>();
+        if before == Some(STANDALONE) && words.is_ok() {
+            // An older link that has lost its proof. Nobody has a record to find it by.
+            return Err(ReferenceError::CutShort);
+        }
+        if let Ok(words) = words {
+            return Ok(Self::Words(words));
+        }
+
+        match Proof::from_base64url(last).or_else(|_| last.parse()) {
             Ok(proof) => {
-                // In a full link the words come first, and must agree.
-                if let Some(Ok(words)) = segments.next().map(str::parse::<Words>)
+                // In some full links the words come first, and must agree.
+                if let Some(Ok(words)) = before.map(str::parse::<Words>)
                     && words != proof.words()
                 {
                     return Err(ReferenceError::Inconsistent);
@@ -35,10 +46,13 @@ impl Reference {
                 Ok(Self::Proof(proof))
             }
             Err(err @ ProofError::UnsupportedVersion(_)) => Err(err.into()),
+            Err(ProofError::Malformed) if before == Some(STANDALONE) => {
+                Err(ReferenceError::CutShort)
+            }
             Err(ProofError::Malformed) if looks_like_a_proof(last) => {
                 Err(ProofError::Malformed.into())
             }
-            Err(ProofError::Malformed) => Ok(Self::Words(last.parse()?)),
+            Err(ProofError::Malformed) => Ok(Self::Words(words?)),
         }
     }
 
@@ -48,12 +62,9 @@ impl Reference {
     /// seal the same thing without a salt get the same proof.
     pub fn is_standalone(link: &str) -> bool {
         let path = link.trim().split(['?', '#']).next().unwrap_or_default();
-        let mut segments = path.trim_end_matches('/').rsplit('/');
-        segments
-            .next()
-            .is_some_and(|last| last.parse::<Proof>().is_ok())
-            && segments.next().is_some()
-            && segments.next() == Some(STANDALONE)
+        // Older ones have the words before the proof.
+        let mut before = path.trim_end_matches('/').rsplit('/').skip(1).take(2);
+        matches!(Self::parse(link), Ok(Self::Proof(_))) && before.any(|part| part == STANDALONE)
     }
 
     /// The six words this refers to.
@@ -65,7 +76,7 @@ impl Reference {
     }
 }
 
-/// What comes before the words in a link to a seal that has no record. Others have `p`.
+/// What a link to a seal that has no record starts with. Others have `p`.
 const STANDALONE: &str = "s";
 
 /// Whether to complain about a damaged proof rather than about missing words.
@@ -85,6 +96,9 @@ pub enum ReferenceError {
     )]
     Inconsistent,
 
+    #[error("Part of this link is missing or has been changed. Ask for it again.")]
+    CutShort,
+
     #[error(transparent)]
     Proof(#[from] ProofError),
 
@@ -99,6 +113,8 @@ mod tests {
     use super::*;
 
     const HEX: &str = "361403d0e693c7faf2ad743865e6f1fabf63e2025b2398a5ac2e9ec727d2583c";
+    const SHORT: &str = "NhQD0OaTx_ryrXQ4Zebx-r9j4gJbI5ilrC6exyfSWDw";
+    const LIKE_A_PROOF: &str = "current-parade-vintage-snake-detect-network";
     const WORDS: &str = "current-parade-vintage-snake-detect-word";
 
     fn proof() -> Proof {
@@ -108,6 +124,8 @@ mod tests {
     #[rstest]
     #[case(HEX.to_string())]
     #[case(format!("v1-{HEX}"))]
+    #[case(SHORT.to_string())]
+    #[case(format!("https://escrow.example.com/s/{SHORT}"))]
     #[case(format!("https://escrow.example.com/p/{WORDS}/{HEX}"))]
     #[case(format!("  https://escrow.example.com/p/{WORDS}/{HEX}/?from=chat#top\n"))]
     #[case(format!("escrow.example.com/p/{WORDS}/v1-{HEX}"))]
@@ -135,6 +153,9 @@ mod tests {
     }
 
     #[rstest]
+    #[case(format!("https://escrow.example.com/s/{SHORT}"), true)]
+    #[case(format!(" /s/{SHORT}/?from=chat "), true)]
+    #[case(SHORT.to_string(), false)]
     #[case(format!("https://escrow.example.com/s/{WORDS}/{HEX}"), true)]
     #[case(format!(" /s/{WORDS}/{HEX}/?from=chat "), true)]
     #[case(format!("https://escrow.example.com/p/{WORDS}/{HEX}"), false)]
@@ -146,6 +167,24 @@ mod tests {
         if expected {
             assert_eq!(Reference::parse(&link), Ok(Reference::Proof(proof())));
         }
+    }
+
+    #[rstest]
+    #[case(&SHORT[..42])]
+    #[case(&SHORT[..20])]
+    #[case(WORDS)]
+    #[case(LIKE_A_PROOF)]
+    fn a_standalone_link_needs_its_whole_proof(#[case] rest: &str) {
+        let link = format!("https://escrow.example.com/s/{rest}");
+        assert_eq!(Reference::parse(&link), Err(ReferenceError::CutShort));
+        assert!(!Reference::is_standalone(&link));
+    }
+
+    #[test]
+    fn words_are_never_read_as_a_proof() {
+        assert!(Proof::from_base64url(LIKE_A_PROOF).is_ok());
+        let words = LIKE_A_PROOF.parse().unwrap();
+        assert_eq!(Reference::parse(LIKE_A_PROOF), Ok(Reference::Words(words)));
     }
 
     #[test]

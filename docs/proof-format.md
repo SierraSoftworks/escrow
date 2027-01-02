@@ -61,9 +61,17 @@ Pictures help people notice a difference, and are never accepted as proof either
 | --- | --- |
 | `/p/<six-words>` | 66 bits, enough to look up a seal that a server has a record of |
 | `/p/<six-words>/<64 hex digits>` | The whole proof, of a seal that a server had a record of when it was shared |
-| `/s/<six-words>/<64 hex digits>` | The whole proof, of a seal that never had a record |
+| `/s/<43 characters>` | The whole proof, of a seal that never had a record |
 
-If the words and digits of a full link disagree, it is refused.
+The 43 characters are the 32 raw bytes in base64url, without padding. The last one's two spare bits are
+zero, and anything else is refused. Their case matters, unlike that of hex digits and words. Nothing looks
+this kind of seal up, so its link leaves out the words to stay short. The page shows them, and they are how
+people notice that a link was altered.
+
+At first it was `/s/<six-words>/<64 hex digits>`, and those links must go on working. Six words can also be
+43 characters long and valid base64url, so a reader tries words first. After `/s/` they aren't enough.
+
+If the words and digits of a link disagree, it is refused.
 
 A record adds a title and a date, and may hold the original and the salt. It can expire, and then the
 second kind of link still has all that is needed to check an original, but nothing shows when it was

@@ -45,7 +45,8 @@ async fn tags(app: &App, request: &HttpRequest) -> Option<String> {
         && Reference::is_standalone(link)
     {
         // There may be a record of somebody else's seal with this proof, so don't look.
-        return Some(describe(base, "s", reference, &proof, None));
+        let path = format!("s/{}", proof.to_base64url());
+        return Some(describe(base, &path, &proof.to_hex(), &proof, None));
     }
 
     let row = match app.db.escrow_by_words(reference.words()).await {
@@ -60,14 +61,22 @@ async fn tags(app: &App, request: &HttpRequest) -> Option<String> {
         (Reference::Words(_), Some(row)) => (row.proof, Some(row)),
         (Reference::Proof(proof), row) => (proof, row.filter(|row| row.proof == proof)),
     };
-    Some(describe(base, "p", reference, &proof, row.as_ref()))
+    // A picture named by the whole proof can still be drawn once there is no record.
+    let (path, picture) = match reference {
+        Reference::Proof(_) => {
+            let (words, proof) = (proof.words(), proof.to_hex());
+            (format!("p/{words}/{proof}"), proof)
+        }
+        Reference::Words(words) => (format!("p/{words}"), words.to_string()),
+    };
+    Some(describe(base, &path, &picture, &proof, row.as_ref()))
 }
 
-/// The tags for a link, which goes on being the same kind of link in them.
+/// The tags for the link at `path`, with the picture called `picture`.
 fn describe(
     base: &Url,
-    kind: &str,
-    link: Reference,
+    path: &str,
+    picture: &str,
     proof: &Proof,
     row: Option<&StoredEscrow>,
 ) -> String {
@@ -86,12 +95,7 @@ fn describe(
             format!("{}.", words.spaced()),
         ),
     };
-    // A picture named by the whole proof can still be drawn once there is no record.
-    let (path, picture) = match link {
-        Reference::Proof(_) => (format!("{kind}/{words}/{}", proof.to_hex()), proof.to_hex()),
-        Reference::Words(_) => (format!("{kind}/{words}"), words.to_string()),
-    };
-    let address = |path: String| base.join(&path).map(String::from).unwrap_or_default();
+    let address = |path: &str| base.join(path).map(String::from).unwrap_or_default();
     let (width, height) = (Card::WIDTH.to_string(), Card::HEIGHT.to_string());
 
     let tags = [
@@ -100,7 +104,7 @@ fn describe(
         ("og:url", address(path)),
         ("og:title", title),
         ("og:description", about),
-        ("og:image", address(format!("preview/{picture}.png"))),
+        ("og:image", address(&format!("preview/{picture}.png"))),
         ("og:image:type", "image/png".to_owned()),
         ("og:image:width", width),
         ("og:image:height", height),
